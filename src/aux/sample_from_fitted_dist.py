@@ -11,7 +11,7 @@ from scipy.io import loadmat
 from .aux import order_metab, gaussian_copula_sample
 
 
-__all__ = ['populate_params_from_distributions', 'sample_from_copula']
+__all__ = ['populate_params_from_distributions', 'sample_from_copula', 'resolve_column_targets']
 
 
 def _sample_scipy_spec(spec, n, rng):
@@ -56,6 +56,137 @@ def nearest_psd(R):
     # re-normalize to correlation matrix
     d = np.sqrt(np.diag(R_psd))
     return R_psd / np.outer(d, d)
+
+
+def resolve_column_targets(
+    keys,
+    ind,
+    name_map: Optional[Mapping[str, str]] = None,
+    global_param_map: Optional[Mapping[str, str]] = None,
+    suffix_to_ind: Optional[Mapping[str, str]] = None,
+):
+    """
+    Map distribution labels (findParamDist JSON keys such as ``NAA_ampl``,
+    ``Cr_lorentzLB``, ``gaussLB`` or ``ph0``) to columns of the parameter matrix.
+
+    Returns one target per key: an ``int`` for a single column or a
+    ``list[int]`` for a broadcast group (global parameters).
+    Raises ``KeyError`` if a key cannot be resolved.
+    """
+    name_map_l        = {k.lower(): v.lower() for k, v in (name_map or {}).items()}
+    # global_param_map  : ind_key  -> json_key  (e.g. "g"  -> "gaussLB")
+    # global_json_to_ind: json_key -> ind_key   (inverse of the above)
+    global_json_to_ind = {
+        v.lower(): k.lower() for k, v in (global_param_map or {}).items()
+    }
+    suffix_to_ind_l = {k.lower(): v.lower() for k, v in (suffix_to_ind or {}).items()}
+
+    metabolite_keys = _infer_metabolite_keys(ind)
+    # Map each metabolite name to its positional index within the metabolite list.
+    # This index is used to index into tuple-valued families such as ind["d"].
+    metabolite_pos = {k.lower(): i for i, k in enumerate(metabolite_keys)}
+
+    # ------------------------------------------------------------------
+    # Build two parallel ordered lists that will be consumed after sampling:
+    #   marginals   - frozen scipy distributions, one per JSON entry
+    #   col_targets - int  for a single column
+    #               - list[int] for a broadcast group (global parameters)
+    #
+    # We iterate dist_db in insertion order, which is guaranteed to match the
+    # row/column ordering of corr_matrix.
+    # ------------------------------------------------------------------
+    col_targets: list = []
+
+    for json_key in keys:
+        json_key_l = json_key.lower()
+
+        # ----------------------------------------------------------
+        # Priority 1: global broadcast parameter.
+        # The JSON entry is keyed by the raw parameter name (e.g.
+        # "gaussLB") and global_json_to_ind maps it to the ind key
+        # whose column group should all receive the same draw.
+        # ----------------------------------------------------------
+        if json_key_l in global_json_to_ind:
+            ind_key   = global_json_to_ind[json_key_l]
+            col_group = ind[ind_key]
+            col_targets.append(
+                list(col_group) if isinstance(col_group, tuple) else [col_group]
+            )
+            continue
+
+        # ----------------------------------------------------------
+        # Priority 1b: the whole JSON key is mapped directly to an ind
+        # key through name_map (e.g. "Cr_SNR" -> "snr"). Without this,
+        # "Cr_SNR" would be split into prefix "Cr" and written into the
+        # Cr amplitude column.
+        # ----------------------------------------------------------
+        if json_key_l in name_map_l and name_map_l[json_key_l] in ind:
+            col_idx = ind[name_map_l[json_key_l]]
+            if isinstance(col_idx, tuple):
+                col_idx = col_idx[0] if len(col_idx) == 1 else list(col_idx)
+            col_targets.append(col_idx)
+            continue
+
+        # ----------------------------------------------------------
+        # Priority 2: prefixed key  "{metabolite}_{parameter}".
+        # Covers amplitudes, Lorentzian linewidths, frequency shifts,
+        # and any other per-metabolite per-parameter combination.
+        # ----------------------------------------------------------
+        if "_" in json_key:
+            prefix, suffix = json_key.rsplit("_", 1)
+            met_name         = name_map_l.get(prefix.lower(), prefix.lower())
+            canonical_suffix = suffix_to_ind_l.get(suffix.lower(), suffix.lower())
+
+            # Tuple-indexed family (e.g. "d", "f_shifts"):
+            # ind[canonical_suffix] is a tuple aligned with metabolite_keys,
+            # so we index it by the metabolite's positional rank.
+            if canonical_suffix in ind and isinstance(ind[canonical_suffix], tuple):
+                pos = metabolite_pos.get(met_name)
+                if pos is None:
+                    raise KeyError(
+                        f"Metabolite '{met_name}' (from JSON key '{json_key}') "
+                        f"was not found in ind.  Add it to name_map if the prefix "
+                        f"does not match the ind key directly."
+                    )
+                col_targets.append(ind[canonical_suffix][pos])
+                continue
+
+            # Per-metabolite scalar (e.g. amplitude):
+            # ind[met_name] is an int giving the column for that metabolite.
+            if met_name in ind:
+                col_idx = ind[met_name]
+                # Guard against accidentally tuple-valued entries of length 1.
+                if isinstance(col_idx, tuple) and len(col_idx) == 1:
+                    col_idx = col_idx[0]
+                col_targets.append(col_idx)
+                continue
+
+            raise KeyError(
+                f"Could not resolve JSON key '{json_key}' to a column index. "
+                f"The prefix '{prefix}' does not appear in ind and is not covered "
+                f"by name_map.  Add the appropriate mapping."
+            )
+
+        # ----------------------------------------------------------
+        # Priority 3: plain scalar key without a metabolite prefix.
+        # Examples: "SNR", "ph0", "ph1".
+        # suffix_to_ind remaps e.g. "ph0" -> "phi0" before lookup.
+        # ----------------------------------------------------------
+        canonical_key = suffix_to_ind_l.get(json_key_l, json_key_l)
+        if canonical_key not in ind:
+            raise KeyError(
+                f"Could not resolve JSON key '{json_key}' to an ind key. "
+                f"Add the mapping to suffix_to_ind (e.g. {{'{json_key}': '<ind_key>'}})."
+            )
+        col_idx = ind[canonical_key]
+        if isinstance(col_idx, tuple):
+            # A length-1 tuple is treated as a scalar; longer tuples become a
+            # broadcast group (same draw into every column).
+            col_targets.append(col_idx[0] if len(col_idx) == 1 else list(col_idx))
+        else:
+            col_targets.append(col_idx)
+
+    return col_targets
 
 
 def sample_from_copula(
@@ -197,133 +328,23 @@ def sample_from_copula(
             f"list (e.g. via findCorr)."
         )
 
-    # Normalize all user-supplied maps to lowercase for case-insensitive lookup.
-    name_map_l        = {k.lower(): v.lower() for k, v in (name_map or {}).items()}
-    # global_param_map  : ind_key  -> json_key  (e.g. "g"  -> "gaussLB")
-    # global_json_to_ind: json_key -> ind_key   (inverse of the above)
-    global_json_to_ind = {
-        v.lower(): k.lower() for k, v in (global_param_map or {}).items()
-    }
-    suffix_to_ind_l = {k.lower(): v.lower() for k, v in (suffix_to_ind or {}).items()}
-
     is_torch = torch.is_tensor(params)
     out = params.clone() if is_torch else np.array(params, copy=True)
     if out.ndim != 2:
         raise ValueError("params must be 2-D with shape [batch_size, n_params].")
     batch_size = out.shape[0]
-    rng = np.random.default_rng(seed)
 
-    metabolite_keys = _infer_metabolite_keys(ind)
-    # Map each metabolite name to its positional index within the metabolite list.
-    # This index is used to index into tuple-valued families such as ind["d"].
-    metabolite_pos = {k.lower(): i for i, k in enumerate(metabolite_keys)}
-
-    # ------------------------------------------------------------------
-    # Build two parallel ordered lists that will be consumed after sampling:
-    #   marginals   - frozen scipy distributions, one per JSON entry
-    #   col_targets - int  for a single column
-    #               - list[int] for a broadcast group (global parameters)
-    #
-    # We iterate dist_db in insertion order, which is guaranteed to match the
-    # row/column ordering of corr_matrix.
-    # ------------------------------------------------------------------
-    marginals:   list = []
-    col_targets: list = []
-
+    # One frozen scipy distribution per JSON entry, in JSON (= correlation) order.
+    marginals: list = []
     for json_key, spec in dist_db.items():
-        # Construct a frozen scipy distribution from the JSON spec.
         dist_name, dist_kwargs = next(iter(spec.items()))
         if not hasattr(stats, dist_name):
             raise ValueError(f"Unknown scipy distribution '{dist_name}' in JSON key '{json_key}'.")
         marginals.append(getattr(stats, dist_name)(**dist_kwargs))
 
-        json_key_l = json_key.lower()
-
-        # ----------------------------------------------------------
-        # Priority 1: global broadcast parameter.
-        # The JSON entry is keyed by the raw parameter name (e.g.
-        # "gaussLB") and global_json_to_ind maps it to the ind key
-        # whose column group should all receive the same draw.
-        # ----------------------------------------------------------
-        if json_key_l in global_json_to_ind:
-            ind_key   = global_json_to_ind[json_key_l]
-            col_group = ind[ind_key]
-            col_targets.append(
-                list(col_group) if isinstance(col_group, tuple) else [col_group]
-            )
-            continue
-
-        # ----------------------------------------------------------
-        # Priority 1b: the whole JSON key is mapped directly to an ind
-        # key through name_map (e.g. "Cr_SNR" -> "snr"). Without this,
-        # "Cr_SNR" would be split into prefix "Cr" and written into the
-        # Cr amplitude column.
-        # ----------------------------------------------------------
-        if json_key_l in name_map_l and name_map_l[json_key_l] in ind:
-            col_idx = ind[name_map_l[json_key_l]]
-            if isinstance(col_idx, tuple):
-                col_idx = col_idx[0] if len(col_idx) == 1 else list(col_idx)
-            col_targets.append(col_idx)
-            continue
-
-        # ----------------------------------------------------------
-        # Priority 2: prefixed key  "{metabolite}_{parameter}".
-        # Covers amplitudes, Lorentzian linewidths, frequency shifts,
-        # and any other per-metabolite per-parameter combination.
-        # ----------------------------------------------------------
-        if "_" in json_key:
-            prefix, suffix = json_key.rsplit("_", 1)
-            met_name         = name_map_l.get(prefix.lower(), prefix.lower())
-            canonical_suffix = suffix_to_ind_l.get(suffix.lower(), suffix.lower())
-
-            # Tuple-indexed family (e.g. "d", "f_shifts"):
-            # ind[canonical_suffix] is a tuple aligned with metabolite_keys,
-            # so we index it by the metabolite's positional rank.
-            if canonical_suffix in ind and isinstance(ind[canonical_suffix], tuple):
-                pos = metabolite_pos.get(met_name)
-                if pos is None:
-                    raise KeyError(
-                        f"Metabolite '{met_name}' (from JSON key '{json_key}') "
-                        f"was not found in ind.  Add it to name_map if the prefix "
-                        f"does not match the ind key directly."
-                    )
-                col_targets.append(ind[canonical_suffix][pos])
-                continue
-
-            # Per-metabolite scalar (e.g. amplitude):
-            # ind[met_name] is an int giving the column for that metabolite.
-            if met_name in ind:
-                col_idx = ind[met_name]
-                # Guard against accidentally tuple-valued entries of length 1.
-                if isinstance(col_idx, tuple) and len(col_idx) == 1:
-                    col_idx = col_idx[0]
-                col_targets.append(col_idx)
-                continue
-
-            raise KeyError(
-                f"Could not resolve JSON key '{json_key}' to a column index. "
-                f"The prefix '{prefix}' does not appear in ind and is not covered "
-                f"by name_map.  Add the appropriate mapping."
-            )
-
-        # ----------------------------------------------------------
-        # Priority 3: plain scalar key without a metabolite prefix.
-        # Examples: "SNR", "ph0", "ph1".
-        # suffix_to_ind remaps e.g. "ph0" -> "phi0" before lookup.
-        # ----------------------------------------------------------
-        canonical_key = suffix_to_ind_l.get(json_key_l, json_key_l)
-        if canonical_key not in ind:
-            raise KeyError(
-                f"Could not resolve JSON key '{json_key}' to an ind key. "
-                f"Add the mapping to suffix_to_ind (e.g. {{'{json_key}': '<ind_key>'}})."
-            )
-        col_idx = ind[canonical_key]
-        if isinstance(col_idx, tuple):
-            # A length-1 tuple is treated as a scalar; longer tuples become a
-            # broadcast group (same draw into every column).
-            col_targets.append(col_idx[0] if len(col_idx) == 1 else list(col_idx))
-        else:
-            col_targets.append(col_idx)
+    col_targets = resolve_column_targets(list(dist_db.keys()), ind, name_map=name_map,
+                                         global_param_map=global_param_map,
+                                         suffix_to_ind=suffix_to_ind)
 
     # ------------------------------------------------------------------
     # The Gaussian copula is parameterized by the correlation matrix of the

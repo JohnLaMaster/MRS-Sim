@@ -1,0 +1,229 @@
+"""Run & export tab: job settings, a simulation in a separate process, progress, log, summary."""
+import asyncio
+import json
+import os
+import sys
+import time
+from pathlib import Path
+
+from nicegui import ui
+
+from ..engine import PROGRESS_PREFIX, detect_devices
+from .state import REPO
+from .widgets import FilePicker, rel
+
+
+def _fmt_time(sec):
+    sec = int(sec)
+    h, m, s = sec // 3600, sec % 3600 // 60, sec % 60
+    return f'{h} h {m:02d} min' if h else (f'{m} min {s:02d} s' if m else f'{s} s')
+
+
+class RunTab:
+    def __init__(self, state, status):
+        self.s = state
+        self.status = status
+        self.devices = detect_devices()
+        self.job = {'totalEntries': int(state.cfg.get('totalEntries', 1000) or 1000), 'stepSize': 1000,
+                    'batchSize': 10000, 'seed': None, 'device': self.devices[-1],
+                    'savedir': str(REPO / 'dataset' / 'gui_run')}
+        self.proc = None
+        self.t0 = None
+        self.last = None
+
+    def build(self):
+        with ui.row().classes('w-full workspace gap-3 no-wrap items-stretch'):
+            with ui.column().classes('col-scroll gap-3').style('width: 340px; flex: none'):
+                self.left()
+            with ui.column().classes('col-scroll gap-3').style('flex: 1; min-width: 0'):
+                self.center()
+            with ui.column().classes('col-scroll gap-3').style('width: 420px; flex: none'):
+                self.right()
+
+    # ------------------------------------------------------------------ left
+    def left(self):
+        j = self.job
+        with ui.column().classes('panel w-full gap-3'):
+            ui.label('Job').classes('label-caps')
+
+            def num(label, key, minimum=1):
+                with ui.row().classes('w-full items-center justify-between no-wrap'):
+                    ui.label(label)
+                    ui.number(value=j[key], format='%.0f', min=minimum,
+                              on_change=lambda e, key=key: j.__setitem__(key, int(e.value) if e.value else None)) \
+                        .props('dense outlined').style('width: 150px')
+            num('Spectra', 'totalEntries')
+            num('Step size', 'stepSize')
+            num('Spectra per file', 'batchSize')
+            with ui.row().classes('w-full items-center justify-between no-wrap'):
+                ui.label('Seed')
+                ui.number(value=j['seed'], placeholder='random', format='%.0f',
+                          on_change=lambda e: j.__setitem__('seed', int(e.value) if e.value is not None else None)) \
+                    .props('dense outlined clearable').style('width: 150px')
+            with ui.row().classes('w-full items-center justify-between no-wrap'):
+                ui.label('Device')
+                ui.select(self.devices, value=j['device'], on_change=lambda e: j.__setitem__('device', e.value)) \
+                    .props('dense outlined').style('width: 150px')
+            ui.label(f"Detected: {', '.join(self.devices)}").classes('muted').style('font-size: 11px')
+
+            ui.label('Output folder').classes('muted q-mt-sm')
+            with ui.row().classes('w-full items-center no-wrap gap-1'):
+                self.savedir = ui.input(value=j['savedir'], on_change=lambda e: j.__setitem__('savedir', e.value)) \
+                    .props('dense outlined').classes('mono').style('flex: 1')
+                ui.button(icon='folder_open', on_click=self.pick_dir).props('flat dense')
+
+            ui.label('Export').classes('muted q-mt-sm')
+            c = self.s.cfg
+            ui.checkbox('Spectra, fits and parameters (.mat)', value=True).props('dense disable')
+            ui.checkbox('NIfTI-MRS', value=bool(c.get('NIfTIMRS')),
+                        on_change=lambda e: c.__setitem__('NIfTIMRS', e.value)).props('dense')
+            self.crlb_box = ui.checkbox('CRLBs (set on the Design tab)', value=bool(c.get('crlb'))).props('dense disable')
+            with ui.column().classes('w-full gap-1').style('border: 1px dashed var(--border); border-radius: 9px; padding: 12px'):
+                with ui.row().classes('w-full items-center justify-between no-wrap'):
+                    ui.checkbox('MRSsynMRS report').props('dense disable')
+                    ui.label('Coming soon').classes('badge-planned')
+                ui.label('A reporting file filled with only the sections this simulation uses, '
+                         'so that others can reproduce the dataset.').classes('muted').style('font-size: 12px')
+                ui.button('Generate MRSsynMRS', icon='description').props('outline dense disable')
+
+            with ui.row().classes('w-full gap-2 q-mt-md no-wrap'):
+                self.run_btn = ui.button('Run simulation', icon='play_arrow', on_click=self.start, color=None) \
+                    .classes('btn-run').style('flex: 1; height: 42px').mark('run-start')
+                self.stop_btn = ui.button('Stop', icon='stop', on_click=self.stop).props('outline disable') \
+                    .style('height: 42px').mark('run-stop')
+
+    async def pick_dir(self):
+        p = await FilePicker(self.job['savedir'] if Path(self.job['savedir']).exists() else REPO / 'dataset',
+                             folder=True, title='Output folder')
+        if p:
+            self.job['savedir'] = p
+            self.savedir.value = p
+
+    # ------------------------------------------------------------------ center
+    def center(self):
+        with ui.column().classes('panel w-full gap-3').style('min-height: 100%'):
+            ui.label('Progress').classes('label-caps')
+            with ui.row().classes('w-full items-baseline gap-3'):
+                self.count = ui.label('0').classes('mono').style('font-size: 34px; font-weight: 600')
+                self.of = ui.label('/ — spectra').classes('mono muted').style('font-size: 16px')
+                ui.space()
+                self.timing = ui.label('idle').classes('muted')
+            self.bar = ui.linear_progress(value=0, show_value=False, size='10px').props('rounded')
+            ui.label('Log').classes('muted')
+            self.log = ui.log(max_lines=3000).classes('w-full').style('height: 46vh')
+
+    # ------------------------------------------------------------------ right
+    def right(self):
+        with ui.column().classes('panel w-full gap-3'):
+            ui.label('Last run').classes('label-caps')
+            self.summary = ui.column().classes('w-full gap-0')
+            with self.summary:
+                ui.label('No run yet in this session.').classes('muted')
+
+    def _summary(self, rows):
+        self.summary.clear()
+        with self.summary:
+            for k, v, ok in rows:
+                with ui.row().classes('w-full justify-between no-wrap').style('padding: 7px 0; border-top: 1px solid var(--border)'):
+                    ui.label(k).classes('muted')
+                    ui.label(str(v)).classes('mono').style(f"color: {'var(--accent)' if ok else 'var(--text)'}; text-align: right; word-break: break-all")
+
+    # ------------------------------------------------------------------ running
+    async def start(self):
+        j, cfg = self.job, self.s.cfg
+        out = Path(j['savedir']).expanduser()
+        if not cfg.get('metabolites'):
+            ui.notify('Select at least one component on the Design tab.', type='warning')
+            return
+        if (out / 'dataset_spectra_0.mat').exists():
+            with ui.dialog() as dlg, ui.card().classes('panel'):
+                ui.label(f'{out} already holds a dataset. Overwrite it?')
+                with ui.row().classes('justify-end w-full'):
+                    ui.button('Cancel', on_click=lambda: dlg.submit(False)).props('flat')
+                    ui.button('Overwrite', on_click=lambda: dlg.submit(True), color=None).classes('btn-run')
+            if not await dlg:
+                return
+        out.mkdir(parents=True, exist_ok=True)
+        cfg_path = out / 'config_input.json'
+        with open(cfg_path, 'w') as f:
+            json.dump(cfg, f, indent=2)
+        cmd = [sys.executable, '-u', '-m', 'src.engine', '--config', str(cfg_path), '--savedir', str(out),
+               '--totalEntries', str(j['totalEntries']), '--stepSize', str(j['stepSize']),
+               '--batchSize', str(j['batchSize']), '--device', j['device']]
+        if j['seed'] is not None:
+            cmd += ['--seed', str(j['seed'])]
+
+        self.log.clear()
+        self.log.push('$ ' + ' '.join(cmd[2:]))
+        self.bar.value, self.count.text, self.of.text = 0, '0', f"/ {j['totalEntries']:,} spectra".replace(',', ' ')
+        self.run_btn.props('loading')
+        self.stop_btn.props(remove='disable')
+        self.status('running')
+        self.t0 = time.time()
+        env = {**os.environ, 'PYTHONUNBUFFERED': '1'}
+        self.proc = await asyncio.create_subprocess_exec(*cmd, cwd=str(REPO), env=env,
+                                                         stdout=asyncio.subprocess.PIPE,
+                                                         stderr=asyncio.subprocess.STDOUT)
+        done_msg = None
+        while True:
+            line = await self.proc.stdout.readline()
+            if not line:
+                break
+            text = line.decode(errors='replace').rstrip()
+            if text.startswith(PROGRESS_PREFIX):
+                msg = json.loads(text[len(PROGRESS_PREFIX):])
+                done_msg = msg if msg['kind'] == 'done' else done_msg
+                self.handle(msg)
+            elif text:
+                self.log.push(text)
+        code = await self.proc.wait()
+        self.proc = None
+        self.run_btn.props(remove='loading')
+        self.stop_btn.props('disable')
+        if code == 0 and done_msg:
+            self.status('finished')
+            ui.notify('Simulation finished', type='positive')
+        elif code in (-15, -9, 1) and done_msg is None and self._stopped:
+            self.status('stopped')
+            self._summary([('Status', 'stopped by user', False), ('Folder', str(out), False)])
+        else:
+            self.status('failed')
+            ui.notify(f'Simulation failed (exit code {code}); see the log.', type='negative')
+        self._stopped = False
+
+    _stopped = False
+
+    def handle(self, msg):
+        k = msg['kind']
+        if k == 'progress':
+            done, total = msg['done'], msg['total']
+            self.bar.value = done / max(total, 1)
+            self.count.text = f'{done:,}'.replace(',', ' ')
+            el = msg['elapsed']
+            eta = el / max(done, 1) * (total - done)
+            self.timing.text = f'elapsed {_fmt_time(el)} · about {_fmt_time(eta)} left'
+        elif k == 'log':
+            self.log.push('» ' + msg['message'])
+        elif k == 'error':
+            self.log.push('ERROR ' + msg['message'])
+        elif k == 'done':
+            self.bar.value = 1
+            self.timing.text = f"finished in {_fmt_time(msg['elapsed'])}"
+            src = ', '.join(f'{v} {k_}' for k_, v in msg.get('sources', {}).items())
+            folder = str(Path(msg['path']).parent)
+            self._summary([('Spectra', self.count.text, False),
+                           ('Non-finite values', 'none' if msg['nonfinite'] == 0 else msg['nonfinite'], msg['nonfinite'] == 0),
+                           ('Parameter sources', src or '—', False),
+                           ('Run time', _fmt_time(msg['elapsed']), False),
+                           ('Folder', rel(folder), False),
+                           ('Config used', 'config_used.json', False)])
+
+    def stop(self):
+        if self.proc and self.proc.returncode is None:
+            self._stopped = True
+            self.proc.terminate()
+            self.log.push('» stop requested')
+
+    def sync(self):
+        """Called when the Design tab may have changed settings shown here."""
+        self.crlb_box.value = bool(self.s.cfg.get('crlb'))

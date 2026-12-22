@@ -1,0 +1,334 @@
+"""
+One entry point for running MRS-Sim from a config, used by the GUI and the CLI.
+
+    python -m src.engine --config my_config.json --savedir ./dataset/run1 \
+        --totalEntries 10000 --stepSize 1000 --batchSize 10000 --seed 1
+
+What it adds on top of ``mainFcns.prepare`` / ``mainFcns.simulate``:
+
+* Parameter sampling from the config's ``"sampling"`` section. Every parameter
+  label (the same labels findParamDist writes, e.g. ``NAA_ampl``,
+  ``NAA_lorentzLB``, ``NAA_freqShift``, ``gaussLB``, ``global_freqShift``,
+  ``ph0``, ``ph1``, plus ``gaussLB_MM`` and ``SNR``) comes from one of:
+
+  - the Gaussian copula (``"copula": {"distributions": <json>, "corr_matrix": <mat>}``);
+  - an independent distribution in findParamDist format,
+    e.g. ``{"norm": {"loc": 1.0, "scale": 0.3}}`` (any scipy.stats name);
+  - a fixed value, ``{"fixed": 0.0}``.
+
+  Overrides in ``"sampling": {"parameters": {...}}`` replace the copula for
+  those labels; the copula is marginalised over the remaining labels. Labels
+  given nowhere keep the default ranges (metabolite database / ``"parameters"``).
+  Legacy configs with ``param_distributions`` / ``corr_matrix`` keep working.
+
+* Machine-readable progress lines on stdout, prefixed with ``@@MRSSIM ``.
+* The config actually used is written next to the output (``config_used.json``).
+"""
+import argparse
+import copy
+import json
+import os
+import sys
+import tempfile
+import time
+from types import SimpleNamespace
+
+import numpy as np
+import scipy.io as sio
+import torch
+from scipy import stats
+
+from .aux.sample_from_fitted_dist import resolve_column_targets, sample_from_copula
+from .mainFcns import prepare, simulate
+
+__all__ = ['DEFAULT_NAME_MAP', 'SUFFIX_TO_IND', 'GLOBAL_PARAM_MAP', 'runtime_config',
+           'build', 'sample_parameters', 'run', 'preview', 'detect_devices']
+
+PROGRESS_PREFIX = '@@MRSSIM '
+GAMMA_1H = 42.577  # MHz/T
+
+# Osprey / findParamDist label -> MRS-Sim index name. Overridable via config "name_map".
+DEFAULT_NAME_MAP = {"Cr_SNR": "snr", "SNR": "snr"}
+SUFFIX_TO_IND = {"lorentzLB": "d", "freqShift": "f_shifts", "ph0": "phi0", "ph1": "phi1"}
+GLOBAL_PARAM_MAP = {"g": "gaussLB", "f_shift": "global_freqShift"}
+SPECIAL_KEYS = ('gaussLB_MM',)  # handled here, not by the generic resolver
+
+
+def emit(kind, **data):
+    """Print one progress record for the GUI (one JSON object per line)."""
+    print(PROGRESS_PREFIX + json.dumps({'kind': kind, **data}, default=float), flush=True)
+
+
+def detect_devices():
+    """List compute devices: always 'cpu', plus CUDA / Apple MPS when usable."""
+    devices = ['cpu']
+    try:
+        if torch.cuda.is_available():
+            devices += [f'cuda:{i}' for i in range(torch.cuda.device_count())]
+    except Exception:
+        pass
+    try:
+        if torch.backends.mps.is_available():
+            devices.append('mps')
+    except Exception:
+        pass
+    return devices
+
+
+# --------------------------------------------------------------------------
+# Config handling
+# --------------------------------------------------------------------------
+def runtime_config(cfg: dict) -> dict:
+    """Copy of the config with switched-off components removed, as simulate() expects."""
+    cfg = copy.deepcopy(cfg)
+    if not cfg.get('baseline', True):
+        cfg.pop('baseline_cfg', None)
+    if not cfg.get('reswater', True):
+        cfg.pop('resWater_cfg', None)
+    cfg.setdefault('NIfTIMRS', False)
+    cfg.setdefault('drop_prob', 0.0)
+    return cfg
+
+
+def _sampling_section(cfg: dict) -> dict:
+    s = copy.deepcopy(cfg.get('sampling') or {})
+    if 'copula' not in s and cfg.get('param_distributions') and cfg.get('corr_matrix'):
+        # legacy sim_COWS-style config
+        s['copula'] = {'distributions': cfg['param_distributions'],
+                       'corr_matrix': cfg['corr_matrix']}
+    s.setdefault('parameters', {})
+    if 'SNR' not in s['parameters'] and 'snr' in cfg and not s.get('copula'):
+        lo, hi = cfg['snr']
+        s['parameters']['SNR'] = {'uniform': {'loc': lo, 'scale': hi - lo}}
+    return s
+
+
+def build(cfg: dict):
+    """Build the physics model. Returns prepare()'s tuple."""
+    return prepare(runtime_config(cfg))
+
+
+# --------------------------------------------------------------------------
+# Sampling
+# --------------------------------------------------------------------------
+def _draw(spec, n):
+    if not isinstance(spec, dict) or len(spec) != 1:
+        raise ValueError(f'Expected one distribution spec, got {spec}')
+    name, kw = next(iter(spec.items()))
+    if name == 'fixed':
+        return np.full(n, float(kw), dtype=np.float32)
+    if not hasattr(stats, name):
+        raise ValueError(f'Unknown scipy.stats distribution: {name}')
+    return np.asarray(getattr(stats, name)(**kw).rvs(size=n), dtype=np.float32).reshape(n)
+
+
+def _flat(target):
+    return list(target) if isinstance(target, (list, tuple)) else [target]
+
+
+def _metabolite_lines(ind):
+    """Metabolite names in index order (the order of ind['d'], ind['g'], ind['f_shifts'])."""
+    met = set(ind['metabolites'])
+    return [k for k, v in ind.items() if isinstance(v, int) and v in met]
+
+
+def sample_parameters(cfg: dict, built, n: int = None, seed: int = None, log=print):
+    """
+    Draw the parameter matrix [n, n_params] in physical units.
+    Returns (params, info) where info lists the source of every label.
+    """
+    config, _, _, pm, _, ind, _, total = built
+    n = int(n or total)
+    if seed is not None:
+        np.random.seed(seed)
+        torch.manual_seed(seed)
+
+    maps = dict(name_map={**DEFAULT_NAME_MAP, **(cfg.get('name_map') or {})},
+                global_param_map=GLOBAL_PARAM_MAP, suffix_to_ind=SUFFIX_TO_IND)
+    s = _sampling_section(cfg)
+    overrides = s['parameters']
+
+    # Defaults: uniform within the model's min/max ranges
+    width = ind['overall'][-1] + 1
+    params = pm.quantify_params(torch.rand(n, pm.min_ranges.shape[1]))[:, :width].contiguous()
+    written, info = set(), {}
+
+    def targets_of(keys):
+        out = {}
+        for k in keys:
+            try:
+                out[k] = _flat(resolve_column_targets([k], ind, **maps)[0])
+            except KeyError:
+                out[k] = None
+        return out
+
+    over_targets = targets_of([k for k in overrides if k not in SPECIAL_KEYS])
+    taken = {c for t in over_targets.values() if t for c in t}
+
+    # 1) Gaussian copula over every label not overridden and present in this model
+    cop = s.get('copula')
+    if cop and cop.get('distributions'):
+        with open(cop['distributions']) as f:
+            dist_db = json.load(f)
+        cop_targets = targets_of(list(dist_db))
+        keep = {k: v for k, v in dist_db.items()
+                if cop_targets[k] is not None and not (set(cop_targets[k]) & taken)}
+        skipped = [k for k in dist_db if k not in keep]
+        if skipped:
+            log(f'copula: {len(skipped)} labels not used (overridden or not in this model)')
+        if keep:
+            with tempfile.NamedTemporaryFile('w', suffix='.json', delete=False) as tmp:
+                json.dump(keep, tmp)
+            try:
+                params = sample_from_copula(ind=ind, params=params, dist_json_path=tmp.name,
+                                            corr_matrix=cop['corr_matrix'], **maps)
+            finally:
+                os.unlink(tmp.name)
+            for k in keep:
+                written.update(cop_targets[k])
+                info[k] = 'copula'
+
+    # 2) Independent distributions and fixed values
+    for k, spec in overrides.items():
+        if k in SPECIAL_KEYS:
+            continue
+        cols = over_targets[k]
+        if cols is None:
+            log(f'skipping {k}: not in this model')
+            continue
+        x = torch.as_tensor(_draw(spec, n))
+        for c in cols:
+            params[:, c] = x
+        written.update(cols)
+        info[k] = next(iter(spec))
+
+    # 3) Separate Gaussian broadening for MM / lipid lines
+    if 'gaussLB_MM' in overrides:
+        names = _metabolite_lines(ind)
+        cols = [ind['g'][i] for i, m in enumerate(names) if m.startswith(('mm', 'lip'))]
+        if cols:
+            x = torch.as_tensor(_draw(overrides['gaussLB_MM'], n))
+            for c in cols:
+                params[:, c] = x
+            info['gaussLB_MM'] = next(iter(overrides['gaussLB_MM']))
+
+    # Per-line frequency shifts are given in Hz; the model uses ppm
+    for c in ind['f_shifts']:
+        if c in written:
+            params[:, c] /= (config.B0 * GAMMA_1H)
+
+    # Cr/PCr split basis sets share amplitudes
+    if 'crno391' in ind and 'cr391' in ind:
+        params[:, ind['crno391']] = params[:, ind['cr391']]
+    if 'pcrno393' in ind and 'pcr393' in ind:
+        params[:, ind['pcrno393']] = params[:, ind['pcr393']]
+
+    # Components that are switched off are fixed at zero
+    def zero(key):
+        for c in _flat(ind[key]):
+            params[:, c] = 0.0
+    if not cfg.get('phi0', False): zero('phi0')
+    if not cfg.get('phi1', False): zero('phi1')
+    if not cfg.get('fshift_g', False): zero('f_shift')
+    if not cfg.get('fshift_i', False): zero('f_shifts')
+    if not cfg.get('b0', False):
+        zero('b0'); zero('b0_dir')
+    if not cfg.get('eddy', False): zero('ecc')
+    if cfg.get('num_coils', 1) <= 1:
+        for key in ('coil_snr', 'coil_sens', 'coil_fshift', 'coil_phi0'):
+            zero(key)
+    return params, info
+
+
+# --------------------------------------------------------------------------
+# Running
+# --------------------------------------------------------------------------
+def run(cfg: dict, savedir: str, totalEntries: int = None, stepSize: int = 1000,
+        batchSize: int = 10000, seed: int = None, device: str = 'cpu', on_step=None, log=print):
+    """Sample, simulate and save. Returns the path prefix of the saved files."""
+    cfg = copy.deepcopy(cfg)
+    if totalEntries:
+        cfg['totalEntries'] = int(totalEntries)
+    if device != 'cpu':
+        log(f'note: the physics model currently runs on the CPU; "{device}" is not used yet')
+    os.makedirs(savedir, exist_ok=True)
+    with open(os.path.join(savedir, 'config_used.json'), 'w') as f:
+        json.dump({**cfg, '_run': {'stepSize': stepSize, 'batchSize': batchSize, 'seed': seed,
+                                   'device': device, 'started': time.strftime('%Y-%m-%d %H:%M:%S')}},
+                  f, indent=2)
+
+    built = build(cfg)
+    config = built[0]
+    params, info = sample_parameters(cfg, built, seed=seed, log=log)
+    inputs = (*built, params, getattr(config, 'baseline', None), getattr(config, 'reswater', None))
+    args = SimpleNamespace(stepSize=int(stepSize), batchSize=int(batchSize), savedir=savedir)
+    path = simulate(inputs, args=args, progress=on_step)
+    sio.savemat(path + '_sampled_parameters.mat', mdict={'params': params.numpy()})
+    return path, info
+
+
+def preview(cfg: dict, n: int = 4, seed: int = None):
+    """Simulate n spectra in memory (nothing kept on disk). Returns a dict of arrays."""
+    cfg = copy.deepcopy(cfg)
+    cfg['totalEntries'] = int(n)
+    cfg['crlb'] = False
+    cfg['NIfTIMRS'] = False
+    captured = {}
+
+    def keep(done, total, outputs):
+        captured['outputs'] = outputs
+
+    with tempfile.TemporaryDirectory() as tmp:
+        built = build(cfg)
+        config, pm, ind = built[0], built[3], built[5]
+        params, _ = sample_parameters(cfg, built, n=n, seed=seed, log=lambda *a: None)
+        inputs = (*built, params, getattr(config, 'baseline', None), getattr(config, 'reswater', None))
+        simulate(inputs, args=SimpleNamespace(stepSize=n, batchSize=n, savedir=tmp), progress=keep)
+    spectra, fit, baseline = captured['outputs'][:3]
+    snr = params[:, ind['snr']].numpy()
+    return {'ppm': pm.ppm.numpy(), 'spectra': np.asarray(spectra), 'fit': np.asarray(fit),
+            'baseline': None if baseline is None else np.asarray(baseline), 'snr': snr,
+            'cropRange': list(pm.cropRange)}
+
+
+def _step_summary(outputs):
+    spectra = np.asarray(outputs[0])
+    return {'nonfinite': int((~np.isfinite(spectra)).sum())}
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description='Run an MRS-Sim simulation from a config file.')
+    ap.add_argument('--config', required=True)
+    ap.add_argument('--savedir', required=True)
+    ap.add_argument('--totalEntries', type=int, default=None)
+    ap.add_argument('--stepSize', type=int, default=1000)
+    ap.add_argument('--batchSize', type=int, default=10000)
+    ap.add_argument('--seed', type=int, default=None)
+    ap.add_argument('--device', default='cpu')
+    a = ap.parse_args(argv)
+    with open(a.config) as f:
+        cfg = json.load(f)
+
+    t0, nonfinite = time.time(), 0
+    total = a.totalEntries or cfg.get('totalEntries')
+    emit('start', total=total)
+
+    def on_step(done, total_, outputs):
+        nonlocal nonfinite
+        nonfinite += _step_summary(outputs)['nonfinite']
+        emit('progress', done=done, total=total_, elapsed=time.time() - t0)
+
+    try:
+        path, info = run(cfg, a.savedir, a.totalEntries, a.stepSize, a.batchSize, a.seed,
+                         a.device, on_step=on_step, log=lambda m: emit('log', message=str(m)))
+    except Exception as e:  # report and fail
+        emit('error', message=f'{type(e).__name__}: {e}')
+        raise
+    sources = {}
+    for v in info.values():
+        sources[v] = sources.get(v, 0) + 1
+    emit('done', path=path, elapsed=time.time() - t0, nonfinite=nonfinite, sources=sources)
+
+
+if __name__ == '__main__':
+    sys.exit(main())

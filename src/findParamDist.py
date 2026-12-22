@@ -298,6 +298,8 @@ def main(args):
                 else:
                     met_name = None
                 base_key = pretty_name(k, met_name)
+                if getattr(args, 'labels', None) and base_key not in args.labels:
+                    continue
 
                 vj = v[:, j:j+1]
             
@@ -373,8 +375,11 @@ if __name__=='__main__':
     parser.add_argument('--bootstrapping', type=str, default=False, help='Uses bootstrapping to test the distributions.')
     parser.add_argument('--nofindDist', action='store_true', default=False, help='Uses bootstrapping to test the distributions.')
     parser.add_argument('--findCorr', action='store_true', default=False, help='Uses bootstrapping to test the distributions.')
+    parser.add_argument('--labels', type=str, default=None, help='Comma-separated variable labels to analyse (e.g. NAA_ampl,Cr_SNR); default: every variable of --paramKeys.')
     
     args = parser.parse_args()
+    if args.labels:
+        args.labels = set(args.labels.split(','))
 
 
     # Create the save directory

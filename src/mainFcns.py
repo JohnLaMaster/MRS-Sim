@@ -15,9 +15,12 @@ __all__ = ['prepare', '_save', 'simulate']
 
 
 def prepare(config_file):
-    # Load the config file
-    with open(config_file) as file:
-        config = json.load(file)
+    # Load the config file (a path to a JSON file, or an already loaded dict)
+    if isinstance(config_file, dict):
+        config = copy.deepcopy(config_file)
+    else:
+        with open(config_file) as file:
+            config = json.load(file)
 
     confg_kys = config.keys()
     parameters = config["parameters"] if "parameters" in confg_kys else None
@@ -115,7 +118,8 @@ def _save(path: str,
 
 
 
-def simulate(inputs, args=None):
+def simulate(inputs, args=None, progress=None):
+    """progress: optional callable(done, total, outputs) called after each step."""
     config, resWater_cfg, baseline_cfg, pm, l, ind, p, totalEntries, params, presim_baseline, presim_reswater = inputs
     '''
     Begin simulating and saving the spectra
@@ -124,11 +128,11 @@ def simulate(inputs, args=None):
     step = args.stepSize
     threshold = args.batchSize
     path = args.savedir + '/dataset_spectra'
-    if config.NIfTIMRS: 
+    if getattr(config, 'NIfTIMRS', False):
         save2nifti = Mat2NIfTI_MRS(combine_complex=True, test_output=True)
     counter = 0
     for i in range(0,config.totalEntries,step):
-        n = i+step if i+step<=params.shape[0] else i+(params.shape[0])
+        n = min(i+step, params.shape[0])
         # b = sample_baselines(n-i, **baseline_cfg)
         # print(f'type(b): {type(b)}')
         outputs = pm.forward(params=params[i:n,:], 
@@ -160,6 +164,8 @@ def simulate(inputs, args=None):
                              crlb_cfg=getattr(config, 'crlb_cfg', None))
         crlb_step, crlb_info = outputs[7] if len(outputs) > 7 else (None, None)
         ppm = pm.ppm.numpy()
+        if progress is not None:
+            progress(n, params.shape[0], outputs)
 
         if first:
             spectra, fit, baseline, reswater, parameters, quantities, snr = outputs[:7]
@@ -188,7 +194,7 @@ def simulate(inputs, args=None):
                              header=config.header,
                              crlb=crlb, crlb_info=crlb_info)
             print('new_path: ',new_path)
-            if config.NIfTIMRS:
+            if getattr(config, 'NIfTIMRS', False):
                 save2nifti.forward(datapath=new_path)
             first = True
             counter += 1
@@ -207,6 +213,6 @@ def simulate(inputs, args=None):
                              header=config.header,
                              crlb=crlb, crlb_info=crlb_info)
             print('new_path: ',new_path)
-            if config.NIfTIMRS:
+            if getattr(config, 'NIfTIMRS', False):
                 save2nifti.forward(datapath=new_path)
     return path
