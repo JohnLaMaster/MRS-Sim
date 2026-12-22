@@ -6,7 +6,7 @@ import sys
 import time
 from pathlib import Path
 
-from nicegui import ui
+from nicegui import run, ui
 
 from ..engine import PROGRESS_PREFIX, detect_devices
 from .state import REPO
@@ -26,7 +26,7 @@ class RunTab:
         self.devices = detect_devices()
         self.job = {'totalEntries': int(state.cfg.get('totalEntries', 1000) or 1000), 'stepSize': 1000,
                     'batchSize': 10000, 'seed': None, 'device': self.devices[-1],
-                    'savedir': str(REPO / 'dataset' / 'gui_run')}
+                    'savedir': str(REPO / 'dataset' / 'gui_run'), 'report': True}
         self.proc = None
         self.t0 = None
         self.last = None
@@ -79,12 +79,15 @@ class RunTab:
                         on_change=lambda e: c.__setitem__('NIfTIMRS', e.value)).props('dense')
             self.crlb_box = ui.checkbox('CRLBs (set on the Design tab)', value=bool(c.get('crlb'))).props('dense disable')
             with ui.column().classes('w-full gap-1').style('border: 1px dashed var(--border); border-radius: 9px; padding: 12px'):
-                with ui.row().classes('w-full items-center justify-between no-wrap'):
-                    ui.checkbox('MRSsynMRS report').props('dense disable')
-                    ui.label('Coming soon').classes('badge-planned')
-                ui.label('A reporting file filled with only the sections this simulation uses, '
-                         'so that others can reproduce the dataset.').classes('muted').style('font-size: 12px')
-                ui.button('Generate MRSsynMRS', icon='description').props('outline dense disable')
+                ui.checkbox('MRSsynMRS report (.xlsx + .pdf)', value=j['report'],
+                            on_change=lambda e: j.__setitem__('report', e.value)).props('dense')
+                ui.label('Minimum Reporting Standards for Synthetic Data in MRS, filled with the sections this '
+                         'simulation uses. Fill in the sequence and population fields on the Design tab.') \
+                    .classes('muted').style('font-size: 12px')
+                with ui.row().classes('w-full items-center gap-2 no-wrap'):
+                    self.report_btn = ui.button('Generate for a dataset…', icon='description', on_click=self.make_report) \
+                        .props('outline dense').mark('report')
+                self.report_links = ui.row().classes('w-full gap-2')
 
             with ui.row().classes('w-full gap-2 q-mt-md no-wrap'):
                 self.run_btn = ui.button('Run simulation', icon='play_arrow', on_click=self.start, color=None) \
@@ -152,6 +155,8 @@ class RunTab:
                '--batchSize', str(j['batchSize']), '--device', j['device']]
         if j['seed'] is not None:
             cmd += ['--seed', str(j['seed'])]
+        if j['report']:
+            cmd.append('--report')
 
         self.log.clear()
         self.log.push('$ ' + ' '.join(cmd[2:]))
@@ -217,6 +222,39 @@ class RunTab:
                            ('Run time', _fmt_time(msg['elapsed']), False),
                            ('Folder', rel(folder), False),
                            ('Config used', 'config_used.json', False)])
+            self.last = folder
+            if self.job['report']:
+                self.show_report_links(folder)
+
+    def show_report_links(self, folder):
+        self.report_links.clear()
+        with self.report_links:
+            for ext, icon in (('pdf', 'picture_as_pdf'), ('xlsx', 'table_view')):
+                f = Path(folder) / f'MRSsynMRS.{ext}'
+                if f.exists():
+                    ui.button(f'MRSsynMRS.{ext}', icon=icon, on_click=lambda f=f: ui.download.file(f)) \
+                        .props('flat dense no-caps')
+
+    async def make_report(self):
+        start = self.last or self.job['savedir']
+        p = await FilePicker(start if Path(start).exists() else REPO / 'dataset', folder=True,
+                             title='Dataset folder (with config_used.json)')
+        if not p:
+            return
+        if not (Path(p) / 'config_used.json').exists():
+            ui.notify('No config_used.json there: pick a folder written by this GUI or src.engine.', type='warning')
+            return
+        self.report_btn.props('loading')
+        try:
+            from ..mrssynmrs import generate
+            out = await run.cpu_bound(generate, p)
+        except Exception as e:  # noqa: BLE001
+            ui.notify(f'Report failed: {type(e).__name__}: {e}', type='negative', multi_line=True)
+            return
+        finally:
+            self.report_btn.props(remove='loading')
+        ui.notify('MRSsynMRS report written: ' + ', '.join(Path(o).name for o in out), type='positive')
+        self.show_report_links(p)
 
     def stop(self):
         if self.proc and self.proc.returncode is None:

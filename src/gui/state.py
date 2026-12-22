@@ -18,8 +18,10 @@ DISPLAY = {'asc': 'Asc', 'asp': 'Asp', 'cr': 'Cr', 'crch2': 'CrCH2', 'fcho': 'fC
            'si': 'sI', 'tau': 'Tau', 'pch': 'PCh', 'ch': 'Ch', 'cho': 'Cho', 'h2o': 'H2O',
            'ala': 'Ala', 'ace': 'Ace', 'ser': 'Ser', 'bhb': 'BHB', '2hg': '2HG'}
 
-# Reporting fields (MRSsynMRS). Key -> (label, placeholder)
+# Reporting fields (MRSsynMRS). Key -> (label, placeholder). Everything the simulation itself
+# knows (field strength, TE, ranges, artifacts, ...) is filled in automatically.
 REPORT_MAIN = {
+    'experiment_id': ('Dataset ID', 'e.g. COWS_ALL_v1'),
     'sequence_name': ('Sequence name', 'e.g. sLASER'),
     'localization': ('Localization', 'e.g. sLASER'),
     'TR_ms': ('TR', 'ms'),
@@ -28,11 +30,16 @@ REPORT_MAIN = {
     'voxel_size_mm': ('Voxel size', 'x, y, z mm'),
     'averages': ('Averages', 'count'),
     'region': ('Region', 'e.g. OCC, PAR, PFC'),
-    'population': ('Population', 'age range, sex'),
-    'pathology': ('Pathology', 'healthy / …'),
+    'age_range': ('Age range', 'yrs, e.g. 20-35'),
+    'sex': ('Sex', 'e.g. 10 F / 20 M'),
+    'healthy_included': ('Healthy included', 'yes / no'),
+    'clinical_included': ('Clinical included', 'yes / no'),
+    'pathology': ('Pathology', 'if clinical'),
 }
 REPORT_MORE = {
     'nucleus': ('Nucleus', '1H'),
+    'basis_simulation_software': ('Basis-set software', 'e.g. MARSS, FID-A'),
+    'basis_simulation_repository': ('Basis-set software link', 'URL / DOI / RRID'),
     'water_suppression_method': ('Water suppression', 'e.g. VAPOR'),
     'water_suppression_bandwidth_Hz': ('WS bandwidth', 'Hz'),
     'shimming_method': ('Shimming', 'e.g. FASTMAP'),
@@ -41,10 +48,18 @@ REPORT_MORE = {
     'rf_pulse_delay_ms': ('RF pulse delay(s)', 'ms'),
     'slice_gradient_shape': ('Slice-select gradient shape', ''),
     'slice_gradient_duration_ms': ('Slice-select gradient duration', 'ms'),
+    'slice_gradient_delay_ms': ('Slice-select gradient delay', 'ms'),
     'crusher_gradient_shape': ('Crusher gradient shape', ''),
     'crusher_gradient_duration_ms': ('Crusher gradient duration', 'ms'),
-    'basis_simulation_software': ('Basis-set simulation software', 'e.g. MARSS'),
+    'crusher_gradient_delay_ms': ('Crusher gradient delay', 'ms'),
+    'acquisitions_per_excitation': ('Acquisitions per excitation', 'count'),
+    'mm_origin': ('Macromolecules', 'simulated / modeled / experimental / mixture'),
+    'mm_description': ('MM description', 'e.g. measured metabolite-nulled, 10 Voigt lines'),
     'concentration_source': ('Concentration source', 'DOI / link'),
+    't2_source': ('T2 source', 'DOI / link'),
+    'additional_code_name': ('Additional code', 'name'),
+    'additional_code_repository': ('Additional code link', 'URL / DOI'),
+    'additional_code_purpose': ('Additional code purpose', ''),
 }
 
 

@@ -40,7 +40,10 @@ async def test_preview_and_run(user: User, tmp_path):
             break
     await asyncio.sleep(3)
     await user.should_see('Non-finite values', retries=20)
-    print(sorted(p.name for p in Path(OUT).iterdir()))
+    names = sorted(p.name for p in Path(OUT).iterdir())
+    print(names)
+    assert {'MRSsynMRS.xlsx', 'MRSsynMRS.pdf', 'parameter_summary.json'} <= set(names)
+    await user.should_see('MRSsynMRS.pdf')
 
 
 async def test_stop(user: User, tmp_path):

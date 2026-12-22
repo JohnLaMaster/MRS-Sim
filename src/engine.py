@@ -42,7 +42,7 @@ from .aux.sample_from_fitted_dist import resolve_column_targets, sample_from_cop
 from .mainFcns import prepare, simulate
 
 __all__ = ['DEFAULT_NAME_MAP', 'SUFFIX_TO_IND', 'GLOBAL_PARAM_MAP', 'runtime_config',
-           'build', 'sample_parameters', 'run', 'preview', 'detect_devices']
+           'build', 'sample_parameters', 'parameter_summary', 'run', 'preview', 'detect_devices']
 
 PROGRESS_PREFIX = '@@MRSSIM '
 GAMMA_1H = 42.577  # MHz/T
@@ -212,8 +212,8 @@ def sample_parameters(cfg: dict, built, n: int = None, seed: int = None, log=pri
                 params[:, c] = x
             info['gaussLB_MM'] = next(iter(overrides['gaussLB_MM']))
 
-    # Per-line frequency shifts are given in Hz; the model uses ppm
-    for c in ind['f_shifts']:
+    # Line shifts (per line and global) are given in Hz; the model uses ppm
+    for c in list(ind['f_shifts']) + [ind['f_shift']]:
         if c in written:
             params[:, c] /= (config.B0 * GAMMA_1H)
 
@@ -241,10 +241,68 @@ def sample_parameters(cfg: dict, built, n: int = None, seed: int = None, log=pri
 
 
 # --------------------------------------------------------------------------
+# Summary of what was sampled (used by the MRSsynMRS report)
+# --------------------------------------------------------------------------
+def _stats(x) -> dict:
+    x = np.asarray(x, dtype=float).ravel()
+    x = x[np.isfinite(x)]
+    if not x.size:
+        return {}
+    lo, hi = np.percentile(x, [2.5, 97.5])
+    return {'min': float(x.min()), 'max': float(x.max()), 'mean': float(x.mean()),
+            'std': float(x.std()), 'p2.5': float(lo), 'p97.5': float(hi)}
+
+
+BASIS_PREBROADENING = 1.0  # s^-1: PhysicsModel multiplies every basis FID by exp(-1 * t)
+
+
+def _voigt_fwhm(d, g):
+    """FWHM [Hz] of exp(-(d + 1) t) * exp(-g t^2), including the basis pre-broadening
+    (Olivero & Longbothum approximation)."""
+    fl = (np.asarray(d) + BASIS_PREBROADENING) / np.pi
+    fg = 2.0 * np.sqrt(np.clip(np.asarray(g), 0, None) * np.log(2)) / np.pi
+    return 0.5346 * fl + np.sqrt(0.2166 * fl ** 2 + fg ** 2)
+
+
+def parameter_summary(params, built, cfg: dict, info: dict = None) -> dict:
+    """
+    Ranges of the sampled parameters in physical units, per component and globally.
+    Lorentzian damping d enters as exp(-d t), so T2 = 1/d; Gaussian g as exp(-g t^2).
+    """
+    config, ind = built[0], built[5]
+    p = params.numpy() if hasattr(params, 'numpy') else np.asarray(params)
+    hz_per_ppm = float(config.B0) * GAMMA_1H
+    case = {m.lower(): m for m in cfg.get('metabolites', [])}
+    lines = _metabolite_lines(ind)
+    comps = {}
+    for i, m in enumerate(lines):
+        name = case.get(m, m)
+        d, g = p[:, ind['d'][i]], p[:, ind['g'][i]]
+        comps[name] = {
+            'mm': m.startswith(('mm', 'lip')),
+            'ampl': _stats(p[:, ind[m]]),
+            'lorentz_d': _stats(d),
+            'T2_ms': _stats(1000.0 / d[d > 0]) if np.any(d > 0) else {},
+            'gauss_g': _stats(g),
+            'fwhm_Hz': _stats(_voigt_fwhm(d, g)),
+            'freqShift_Hz': _stats(p[:, ind['f_shifts'][i]] * hz_per_ppm),
+        }
+    glob = {'ph0_deg': _stats(p[:, ind['phi0']]), 'ph1_deg_per_ppm': _stats(p[:, ind['phi1']]),
+            'global_freqShift_Hz': _stats(p[:, ind['f_shift']] * hz_per_ppm), 'SNR': _stats(p[:, ind['snr']])}
+    if cfg.get('b0'):
+        glob['b0'] = _stats(p[:, ind['b0']])
+    if cfg.get('eddy'):
+        glob['ecc'] = [_stats(p[:, c]) for c in _flat(ind['ecc'])]
+    return {'n': int(p.shape[0]), 'hz_per_ppm': hz_per_ppm, 'components': comps, 'global': glob,
+            'sources': info or {}}
+
+
+# --------------------------------------------------------------------------
 # Running
 # --------------------------------------------------------------------------
 def run(cfg: dict, savedir: str, totalEntries: int = None, stepSize: int = 1000,
-        batchSize: int = 10000, seed: int = None, device: str = 'cpu', on_step=None, log=print):
+        batchSize: int = 10000, seed: int = None, device: str = 'cpu', on_step=None, log=print,
+        report: bool = False):
     """Sample, simulate and save. Returns the path prefix of the saved files."""
     cfg = copy.deepcopy(cfg)
     if totalEntries:
@@ -260,10 +318,17 @@ def run(cfg: dict, savedir: str, totalEntries: int = None, stepSize: int = 1000,
     built = build(cfg)
     config = built[0]
     params, info = sample_parameters(cfg, built, seed=seed, log=log)
-    inputs = (*built, params, getattr(config, 'baseline', None), getattr(config, 'reswater', None))
+    # the model rescales some columns in place (e.g. the global shift), so simulate a copy
+    inputs = (*built, params.clone(), getattr(config, 'baseline', None), getattr(config, 'reswater', None))
     args = SimpleNamespace(stepSize=int(stepSize), batchSize=int(batchSize), savedir=savedir)
     path = simulate(inputs, args=args, progress=on_step)
     sio.savemat(path + '_sampled_parameters.mat', mdict={'params': params.numpy()})
+    with open(os.path.join(savedir, 'parameter_summary.json'), 'w') as f:
+        json.dump(parameter_summary(params, built, cfg, info), f, indent=1)
+    if report:
+        from .mrssynmrs import generate
+        for out in generate(savedir):
+            log(f'MRSsynMRS report: {out}')
     return path, info
 
 
@@ -305,6 +370,7 @@ def main(argv=None):
     ap.add_argument('--batchSize', type=int, default=10000)
     ap.add_argument('--seed', type=int, default=None)
     ap.add_argument('--device', default='cpu')
+    ap.add_argument('--report', action='store_true', help='also write the MRSsynMRS report (.xlsx + .pdf)')
     a = ap.parse_args(argv)
     with open(a.config) as f:
         cfg = json.load(f)
@@ -320,7 +386,8 @@ def main(argv=None):
 
     try:
         path, info = run(cfg, a.savedir, a.totalEntries, a.stepSize, a.batchSize, a.seed,
-                         a.device, on_step=on_step, log=lambda m: emit('log', message=str(m)))
+                         a.device, on_step=on_step, log=lambda m: emit('log', message=str(m)),
+                         report=a.report)
     except Exception as e:  # report and fail
         emit('error', message=f'{type(e).__name__}: {e}')
         raise

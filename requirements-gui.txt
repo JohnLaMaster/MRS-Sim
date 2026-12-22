@@ -1,0 +1,8 @@
+# Extra packages for the GUI (python -m src.gui) and the MRSsynMRS report,
+# on top of MRS-Sim's own dependencies (torch, numpy, scipy, ...).
+nicegui>=4.2
+plotly>=6
+fitter>=1.8        # Fit distributions tab (findParamDist)
+openpyxl>=3.1      # MRSsynMRS .xlsx
+reportlab>=4       # MRSsynMRS .pdf
+# tests: pytest, pytest-asyncio

@@ -168,7 +168,7 @@ class DesignTab:
                     .props('dense outlined').style('width: 160px')
         for k, (label, ph) in REPORT_MAIN.items():
             field(k, label, ph)
-        with ui.expansion('RF pulses, gradients, water suppression…').classes('w-full').props('dense'):
+        with ui.expansion('Basis set, RF pulses, gradients, sources…').classes('w-full').props('dense'):
             for k, (label, ph) in REPORT_MORE.items():
                 field(k, label, ph)
         ui.label('Editing fields appear once editing can be simulated.').classes('muted').style('font-size: 11px')
