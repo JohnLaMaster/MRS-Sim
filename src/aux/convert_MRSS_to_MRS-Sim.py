@@ -6,7 +6,7 @@ import os
 
 from .io_writelcmBASIS import *         # writelcmBASIS(in_data, outfile, vendor, SEQ)
 from .io_writeospreyBASIS import *      # osprey_main
-from aux.aux import Fourier_Transform, inv_Fourier_Transform
+from . import Fourier_Transform, inv_Fourier_Transform
 '''I need to refactor aux.py to be in the aux/ folder'''
 
 
@@ -90,7 +90,7 @@ if __name__=='__main__':
     parser.add_argument('--inputdir', type=str, default='./dataset/')
     parser.add_argument('--savedir', type=str, default=None)
     parser.add_argument('--name', type=str, default=10000)
-    parser.add_argument('--bw_subsample', type=int, default=9)
+    parser.add_argument('--bw_subsample', type=int, default=0)#9)
     parser.add_argument('--resolution', type=int, default=8192)
     
     args = parser.parse_args()

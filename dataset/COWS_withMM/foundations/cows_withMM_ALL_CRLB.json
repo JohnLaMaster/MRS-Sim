@@ -1,0 +1,366 @@
+{
+    "totalEntries": 10000,
+    "PM_basis_set": "references/basis_mrssim_COWS_withMM.mat",
+    "metabolites": [
+        "Asc",
+        "Asp",
+        "Cr",
+        "CrCH2",
+        "fCho",
+        "GABA",
+        "GPC",
+        "GSH",
+        "Glc",
+        "Gln",
+        "Glu",
+        "Gly",
+        "mI",
+        "Lac",
+        "NAA",
+        "NAAG",
+        "PCr",
+        "PE",
+        "sI",
+        "Tau",
+        "MM09",
+        "MM12",
+        "MM14",
+        "MM17",
+        "MM20",
+        "MM22",
+        "MM27",
+        "MM30",
+        "MM32",
+        "MM38"
+    ],
+    "wrt_metab": "Cr,PCr",
+    "snr_metab": "Cr",
+    "param_distributions": "./dataset/COWS_withMM/fits/ALL/parameter_distributions_best_fit.json",
+    "corr_matrix": "./dataset/COWS_withMM/fits/ALL/correlation_matrix.mat",
+    "B0": 2.8950325642636727,
+    "TE": 26,
+    "vendor": "Siemens",
+    "cropRange": [
+        0.2,
+        4.2
+    ],
+    "lineshape": "voigt",
+    "use_covmat": false,
+    "spectralwidth": 4000,
+    "residual_water": true,
+    "spectrum_length": 2048,
+    "basis_fcn_length": 2048,
+    "image_resolution": [
+        0.5,
+        0.5,
+        0.5
+    ],
+    "spectral_resolution": [
+        10.0,
+        10.0,
+        10.0
+    ],
+    "notes": "COWS sLASER TE26, Osprey fits with external MM basis (with_MM dataset); Gaussian copula sampling; distributions fitted on OCC+PAR+PFC jointly (with_MM); CRLBs (src/crlb.py) and metabolite-level SNRs exported",
+    "samples": null,
+    "NIfTIMRS": false,
+    "b0": false,
+    "fids": true,
+    "eddy": false,
+    "fshift_g": false,
+    "fshift_i": false,
+    "phi0": false,
+    "phi1": false,
+    "noise": true,
+    "baseline": true,
+    "reswater": true,
+    "apodize": false,
+    "mm_lip": true,
+    "num_coils": 1,
+    "coil_phi0": false,
+    "coil_sens": false,
+    "snr_combo": "both",
+    "broadening": true,
+    "magnitude": false,
+    "coil_fshift": false,
+    "zero_fill": false,
+    "resample": false,
+    "drop_prob": 0.0,
+    "snr": [
+        10,
+        20
+    ],
+    "ppm_ref": 3.01,
+    "covmat": {
+        "matrix": null,
+        "loc": null
+    },
+    "parameters": {
+        "_d": [
+            3,
+            10
+        ],
+        "_g": [
+            5,
+            20
+        ],
+        "_dmm": [
+            10,
+            100
+        ],
+        "_gmm": [
+            5,
+            20
+        ],
+        "f_shift": [
+            -10,
+            10
+        ],
+        "phi0": [
+            -0.1,
+            0.1
+        ],
+        "phi1": [
+            -0.05,
+            0.05
+        ],
+        "b0_dir": [
+            -2.5,
+            5
+        ],
+        "ppm_ref": 4.65,
+        "snr_min": [
+            10,
+            20
+        ],
+        "b0": [
+            -100,
+            200
+        ],
+        "coil_sens": [
+            0,
+            2
+        ],
+        "coil_fshift": [
+            -20,
+            20
+        ],
+        "coil_phi0": [
+            -15,
+            15
+        ],
+        "eddyCurrents_A": [
+            1.0,
+            10.0
+        ],
+        "eddyCurrents_tc": [
+            0.02,
+            0.3
+        ],
+        "asc": [
+            0.0,
+            0.1
+        ],
+        "asp": [
+            0.0,
+            0.1
+        ],
+        "gaba": [
+            0.0,
+            0.6
+        ],
+        "gln": [
+            0.0,
+            0.25
+        ],
+        "glu": [
+            0.0,
+            1.5
+        ],
+        "gly": [
+            0.0,
+            1.5
+        ],
+        "gpc": [
+            0.0,
+            0.25
+        ],
+        "gsh": [
+            0.0,
+            0.12
+        ],
+        "lac": [
+            0.0,
+            0.02
+        ],
+        "mi": [
+            0.0,
+            0.5
+        ],
+        "naa": [
+            0.0,
+            1.6
+        ],
+        "naag": [
+            0.0,
+            0.4
+        ],
+        "pe": [
+            0.0,
+            0.2
+        ],
+        "si": [
+            0.0,
+            0.5
+        ],
+        "tau": [
+            0.0,
+            0.15
+        ],
+        "cr": [
+            0.3,
+            1.0
+        ],
+        "pcr": [
+            0.3,
+            1.0
+        ],
+        "crch2": [
+            0.0,
+            0.12
+        ],
+        "fcho": [
+            0.0,
+            0.12
+        ],
+        "glc": [
+            0.0,
+            0.5
+        ],
+        "mm09": [
+            0.0,
+            1.6
+        ],
+        "mm12": [
+            0.0,
+            1.6
+        ],
+        "mm14": [
+            0.0,
+            1.6
+        ],
+        "mm17": [
+            0.0,
+            1.6
+        ],
+        "mm20": [
+            0.0,
+            1.6
+        ],
+        "mm22": [
+            0.0,
+            1.6
+        ],
+        "mm27": [
+            0.0,
+            1.6
+        ],
+        "mm30": [
+            0.0,
+            1.6
+        ],
+        "mm32": [
+            0.0,
+            1.6
+        ],
+        "mm38": [
+            0.0,
+            1.6
+        ]
+    },
+    "baseline_cfg": {
+        "start": [
+            0
+        ],
+        "end": [
+            0
+        ],
+        "upper": [
+            1
+        ],
+        "lower": [
+            -1
+        ],
+        "std": [
+            0.05,
+            0.2
+        ],
+        "window": [
+            0.15,
+            0.3
+        ],
+        "pt_density": 50,
+        "ppm_range": [
+            -1.6,
+            6
+        ],
+        "scale": [
+            0.4,
+            0.4
+        ],
+        "drop_prob": 0.0
+    },
+    "resWater_cfg": {
+        "upper": [
+            0,
+            1
+        ],
+        "lower": [
+            0,
+            1
+        ],
+        "std": [
+            0.2,
+            0.4
+        ],
+        "window": [
+            0.01
+        ],
+        "pt_density": 1204,
+        "cropRange_water": [
+            4.0,
+            6.4
+        ],
+        "ppm_range": [
+            4.4,
+            4.85
+        ],
+        "prime": 0.15,
+        "scale": [
+            0.3,
+            0.3
+        ],
+        "drop_prob": 0.0
+    },
+    "name_map": {
+        "Cr_SNR": "snr"
+    },
+    "crlb": true,
+    "crlb_cfg": {
+        "ppm_range": [
+            0.2,
+            4.2
+        ],
+        "spline": "bspline",
+        "knot_spacing": 0.4,
+        "include": [
+            "amp",
+            "d",
+            "g",
+            "fshift",
+            "phi0",
+            "phi1",
+            "beta"
+        ],
+        "chunk_size": 8
+    }
+}

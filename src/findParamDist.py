@@ -34,7 +34,7 @@ NONNEGATIVE_DIST = [
     "halfcauchy", "halflogistic", "halfnorm", "halfgennorm", #"beta"
 ]
 
-TAGS = ['ampl','lorentzLB','freqShift','SNR','ph0','ph1']
+TAGS = ['ampl','lorentzLB','gaussLB','freqShift','SNR','ph0','ph1']
 
 
 def loadParams(parameters_path: Optional[str | list | None], ) -> Tuple:
@@ -266,6 +266,7 @@ def main(args):
             ind = np.ones(sample_size, dtype=bool)
 
         distributions, best, orderedParams = OrderedDict(), OrderedDict(), None
+        corr_labels = []  # variable names, in the same order as the rows/columns of corr
         print(f'params.keys(): {params.keys()}')
         print(f'param_keys: {param_keys}')
 
@@ -342,6 +343,7 @@ def main(args):
             
                 if args.findCorr:
                     
+                    corr_labels.append(base_key)
                     if isinstance(orderedParams, type(None)):
                         orderedParams = copy.deepcopy(vj)
                     else:
@@ -351,7 +353,8 @@ def main(args):
             # corr = np.corrcoef(orderedParams.T)
             corr = calculate_copula_R(orderedParams)
             print(f'corr.shape: {corr.shape}')
-            iosavemat(corr_path, mdict={'corr': corr})
+            # 'labels' lets the sampler select/reorder variables by name instead of by index
+            iosavemat(corr_path, mdict={'corr': corr, 'labels': np.array(corr_labels, dtype=object)})
             print(f'Saved correlation matrix at: {corr_path}')
 
 if __name__=='__main__':

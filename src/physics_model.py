@@ -544,19 +544,31 @@ class PhysicsModel(nn.Module):
         needed for each one.
         '''
         out, baselines, res_water = offsets
+        # print("type(out): ",type(out), out)
         scale = max_val # 10**(OrderOfMagnitude(fid) - OrderOfMagnitude(out))
+        # for vec in [out, baselines, res_water]:
+        #     print("type(vec): ",type(vec))
+            
+        #     if torch.is_tensor(vec):#isinstance(vec,torch.Tensor):
+        #         out = vec.clone()
+        # print("type(out): ",type(out), out)
         out, ind = rand_omit(out, 0.0, drop_prob)
-        offset = out.clone() * scale
+        # offset = out.clone() * scale
         offset = torch.zeros_like(out)
 
         if not isinstance(baselines, type(None)): 
+            # Scale and randomly drop baselines
             baselines *= scale
             if drop_prob: baselines[ind,...] = 0.0
             offset += baselines
         if not isinstance(res_water, type(None)): 
+            # Scale and randomly drop residual water
             res_water *= scale
             if drop_prob: res_water[ind,...] = 0.0
             offset += res_water
+            
+        print('type(baselines): {}, type(res_water): {}'.format(type(baselines), type(res_water)))
+        print('baselines.shape: {}, res_water.shape: {}'.format(baselines.shape, res_water.shape))
         if not isinstance(out, int):# == 0: meaning offsets were not included
             fid = inv_Fourier_Transform(Fourier_Transform(fid) + offset)
 
@@ -819,7 +831,7 @@ class PhysicsModel(nn.Module):
 
         f_mod = A * complex_exp(torch.ones_like(fid), 
                                 (-t / tc).expand_as(fid), real=True)
-        a = -1*f_mod*t*2*PI
+        # a = -1*f_mod*t*2*PI
 
         return complex_exp(fid, -1*f_mod*t*2*PI)
 
@@ -923,7 +935,8 @@ class PhysicsModel(nn.Module):
         for _ in range(fid.ndim-max_val.ndim): max_val = max_val.unsqueeze(-1)
         for _ in range(fid.ndim-param.ndim): param = param.unsqueeze(-1)
 
-        lin_snr = 10**(param / 10) # convert from decibels to linear scale
+        # SNR is linear: max(real(spectrum of snr_metab)) / std of the frequency-domain noise
+        lin_snr = param.clone()
         if not isinstance(transients, type(None)): 
             # Scale the mean SNR accourding to the number of transients
             s = torch.zeros_like(param) + int(transients.shape[-1]) - \
@@ -1360,6 +1373,7 @@ class PhysicsModel(nn.Module):
                          residual_water: dict=None,
                          drop_prob: float=0.2,
                         ) -> torch.Tensor:
+        print(f'baselines type {type(baselines)}; residual_water type {type(residual_water)}')
         out = 0
         if baselines: 
             print('>>>>> Baselines')
@@ -1374,6 +1388,10 @@ class PhysicsModel(nn.Module):
             out += raw_res_water.clone()
         else: 
             res_water, raw_res_water = None, None
+        
+        print('Simulate_offsets')
+        print('type(baselines): {}, type(res_water): {}'.format(type(baselines), type(res_water)))
+        print('baselines.shape: {}, res_water.shape: {}'.format(baselines.shape, res_water.shape))
 
         return out, baselines, res_water
 
@@ -1431,6 +1449,8 @@ class PhysicsModel(nn.Module):
                 drop_prob: float=None,
                 presim: dict=None,
                 snr_filter: float=False,
+                compute_crlb: bool=False,
+                crlb_cfg: dict=None,
                ) -> torch.Tensor:
         
         if params.ndim==1: params = params.unsqueeze(0) # Allows batchSize = 1
@@ -1447,20 +1467,31 @@ class PhysicsModel(nn.Module):
         if offsets:
             check1, check2 = False, False
             if gen: print('>>>>> Generating Baseline/Residual Water offsets')
-            if not isinstance(presim['baseline'],type(None)): baselines, check1 = None, True
-            if not isinstance(presim['reswater'],type(None)): residual_water, check2 = None, True
-            if not check1 or not check2:
+            if not isinstance(presim['baseline'],type(None)): check1 = True#baselines, check1 = None, True
+            if not isinstance(presim['reswater'],type(None)): check2 = True#residual_water, check2 = None, True
+            # print('check1: ',check1)
+            # print('check2: ',check2)
+            if check1 or check2:
+                print('>>>>> >> Simulating offsets')
+                print(f'baselines type {type(baselines)}; residual_water type {type(residual_water)}')
                 offset = self.simulate_offsets(baselines=baselines, 
-                                                residual_water=residual_water, 
-                                                drop_prob=drop_prob)
-                if check1: 
-                    offset[0] += presim['baseline']
-                    offset[1]  = presim['baseline']
-                if check2:
-                    offset[0] += presim['reswater']
-                    offset[2]  = presim['reswater']
+                                               residual_water=residual_water, 
+                                               drop_prob=drop_prob)
+                # out, base, res = offset
+                # if check1: 
+                #     # offset[0]
+                #     out += presim['baseline']
+                #     # offset[1] 
+                #     base = presim['baseline']
+                # if check2:
+                #     # offset[0]
+                #     out += presim['reswater']
+                #     # offset[2]
+                #     res  = presim['reswater']
+                # offset = tuple([out, base, res])
             # elif isinstance(presim,dict):
-            elif (check1 and check2):
+            elif (not check1 and not check2):
+                print('>>>>> >> No offsets simulated')
                 offset = tuple([presim['baseline'] + presim['reswater'], presim['baseline'], presim['reswater']])
                 
             # else:
@@ -1504,9 +1535,13 @@ class PhysicsModel(nn.Module):
             
             
         # Record metabolite-level power SNR
-        pSNR = fid[...,0].unsqueeze(-1)
-        # print("pSNR.shape: {}, fid.shape {}".format(pSNR.shape,fid.shape))
-        sSNR = Fourier_Transform(fid).max(dim=-1, keepdims=True).values[...,0,:].unsqueeze(-2)
+        # Metabolite-level signal levels (noiseless, before any artifacts):
+        #   power:    |FID[0]| of each metabolite (time domain, proportional to its area)
+        #   spectral: max(real(spectrum)) of each metabolite (peak height)
+        _f = fid.sum(dim=-3) if fid.ndim==5 else fid      # combine individual spins
+        pSNR = _f[...,0].norm(dim=-1)                       # [bS, metab]
+        sSNR = Fourier_Transform(_f)[...,0,:].amax(dim=-1)  # [bS, metab]
+        del _f
         # sSNR = Fourier_Transform(fid).max(dim=-1, keepdims=True).values
         # sSNR = sSNR[...,0,:]
         # sSNR = sSNR.unsqueeze(-2)
@@ -1554,15 +1589,13 @@ class PhysicsModel(nn.Module):
             # Calculating the power and spectral metabolite-level SNRs
             # fid.shape [bS, 2, spec_length] and noise.shape [bS, ..., transients, channels, length]
             # Power SNR
-            for _ in range(noise_vec.ndim - pSNR.ndim): 
-                pSNR = pSNR.unsqueeze(-3)
-            # print("noise_vec.std(dim=-1, keepdims=True).shape: ",noise_vec.std(dim=-1, keepdims=True).shape)
-            pSNR /= noise_vec.std(dim=-1, keepdims=True).unsqueeze(1)
-            # Spectral SNR
-            for _ in range(noise_vec.ndim - sSNR.ndim): 
-                sSNR = sSNR.unsqueeze(-3)
-            # print("sSNR.dtype: {}; noise_vec.dtype {}".format(sSNR.dtype,noise_vec.dtype))
-            sSNR /= noise_vec.std(dim=-1, keepdims=True).unsqueeze(1)[...,0,:].unsqueeze(-2)
+            # Both are linear SNRs: signal / one standard deviation of the noise in the same domain.
+            # Noise std is taken from the real channel; with several transients it is averaged
+            # over them (i.e. the SNR of a single transient).
+            sigma_t = noise_vec[...,0,:].std(dim=-1).reshape(noise_vec.shape[0], -1).mean(dim=-1)
+            sigma_f = Fourier_Transform(noise_vec)[...,0,:].std(dim=-1).reshape(noise_vec.shape[0], -1).mean(dim=-1)
+            pSNR = pSNR / sigma_t.unsqueeze(-1)   # [bS, metab]
+            sSNR = sSNR / sigma_f.unsqueeze(-1)   # [bS, metab]
         else:
             pSNR = None
             sSNR = None
@@ -1574,6 +1607,17 @@ class PhysicsModel(nn.Module):
                                                offsets=offset, 
                                                max_val=mx_values,
                                                drop_prob=drop_prob)
+
+        # Cramer-Rao lower bounds (opt-in), see src/crlb.py
+        crlb_out = None
+        if compute_crlb:
+            if not noise:
+                raise ValueError("compute_crlb=True requires noise=True: the CRLB needs the noise level.")
+            if gen: print('>>>>> Calculating CRLBs')
+            base = offsets['baselines'] if isinstance(offsets, dict) else None
+            crlb_out = self.calculate_crlb(params=params, sigma=sigma_f, baselines=base, cfg=crlb_cfg,
+                                           apply_fshift=fshift_i, apply_phi0=phi0, apply_phi1=phi1,
+                                           apply_broadening=broadening)
 
         # Create the transient copies
         if multicoil>1:
@@ -1748,8 +1792,72 @@ class PhysicsModel(nn.Module):
         return self.compile_outputs(specSummed, spectral_fit, offsets, params, 
                                     denom, self.quantify_metab(fid, params, 
                                                                self.wrt_metab),
-                                    SNR={'power': pSNR, 'spectral': sSNR}
+                                    SNR={'power': pSNR, 'spectral': sSNR},
+                                    CRLB=crlb_out,
                                     )
+
+    def calculate_crlb(self,
+                       params: torch.Tensor,
+                       sigma: torch.Tensor,
+                       baselines: torch.Tensor=None,
+                       cfg: dict=None,
+                       apply_fshift: bool=False,
+                       apply_phi0: bool=False,
+                       apply_phi1: bool=False,
+                       apply_broadening: bool=True,
+                      ) -> tuple:
+        '''
+        Fits the generated baselines with B-/P-splines over the fitting window and
+        computes the CRLBs (src/crlb.py) with the spline coefficients as nuisance
+        parameters. Returns (per-spectrum dict, metadata dict), both numpy.
+
+        cfg keys (all optional):
+            ppm_range     fitting window [ppm], default self.cropRange
+            spline        'bspline' (default) or 'pspline'
+            knot_spacing  ppm, default 0.4 (bspline) / 0.1 (pspline)
+            penalty       P-spline penalty, default 0 (bspline) / 1.0 (pspline)
+            include, exclude  parameter families, see crlb.ALL_CRLB_PARAMS
+            chunk_size    samples per vectorized Jacobian evaluation, default 8
+        '''
+        from .crlb import compute_crlb
+        from .splines import build_spline_basis, fit_baseline_spline
+
+        cfg = dict(cfg or {})
+        lo, hi = [float(x) for x in cfg.get('ppm_range', self.cropRange)]
+        ppm = self.ppm.flatten()
+        window = (ppm >= lo) & (ppm <= hi)
+        method = cfg.get('spline', 'bspline')
+        bS = params.shape[0]
+
+        if baselines is not None:
+            b = baselines.reshape(bS, -1, 2, baselines.shape[-1])[:, 0]          # [bS, 2, L]
+            fit = fit_baseline_spline(b[..., window].double(), ppm[window], method=method,
+                                      knot_spacing=cfg.get('knot_spacing'), penalty=cfg.get('penalty'))
+            coeffs, basis, rel = fit.coefficients, fit.basis, fit.rel_residual
+        else:
+            ks = cfg.get('knot_spacing') or (0.4 if method == 'bspline' else 0.1)
+            basis = build_spline_basis(ppm[window], knot_spacing=ks, dtype=torch.float64)
+            coeffs = torch.zeros(bS, 2, basis.shape[-1], dtype=torch.float64)
+            rel = torch.zeros(bS, 2, dtype=torch.float64)
+
+        r = compute_crlb(self, params, sigma, coeffs, basis, window,
+                         apply_fshift=apply_fshift, apply_phi0=apply_phi0, apply_phi1=apply_phi1,
+                         apply_broadening=apply_broadening,
+                         include_params=cfg.get('include'), exclude_params=cfg.get('exclude'),
+                         chunk_size=int(cfg.get('chunk_size', 8)))
+        per_sample = {'crlb': r.crlb.numpy(), 'variance': r.variance.numpy(), 'percent': r.percent.numpy(),
+                      'true_values': r.true_values.numpy(), 'cond': r.cond.numpy(), 'sigma': r.sigma.numpy(),
+                      'spline_coefficients': coeffs.numpy(), 'spline_rel_residual': rel.numpy()}
+        if r.combo_crlb is not None:
+            per_sample.update({'combo_crlb': r.combo_crlb.numpy(), 'combo_percent': r.combo_percent.numpy()})
+        info = {'labels': np.array(r.labels, dtype=object),
+                'combo_labels': np.array(r.combo_labels, dtype=object),
+                'spline_method': method, 'spline_basis': basis.numpy(), 'spline_ppm': ppm[window].numpy(),
+                'ppm_range': np.array([lo, hi]),
+                'notes': 'crlb = sqrt(diag(F^-1)) in parameter units; percent = 100*crlb/|true value|; '
+                         'sigma = frequency-domain noise std; g is shared per group (metabolites, MM/lipids); '
+                         'effects switched off in the simulation are evaluated at 0. See src/crlb.py.'}
+        return per_sample, info
 
     def compile_outputs(self, 
                         specSummed: torch.Tensor, 
@@ -1759,6 +1867,7 @@ class PhysicsModel(nn.Module):
                         denom: torch.Tensor,
                         quantities: dict,
                         SNR: dict=None,
+                        CRLB: tuple=None,
                        ) -> torch.Tensor:
         if offsets:
             if not isinstance(offsets['baselines'], type(None)):
@@ -1780,5 +1889,8 @@ class PhysicsModel(nn.Module):
             for k, v in SNR.items():
                 SNR[k] = v.numpy() if v.any() else -1
 
-        return specSummed.numpy(), spectral_fit.numpy(), baselines, \
-               residual_water, params.numpy(), quantities, SNR
+        out = (specSummed.numpy(), spectral_fit.numpy(), baselines,
+               residual_water, params.numpy(), quantities, SNR)
+        # The CRLB output is only appended when it was requested, so existing callers
+        # that unpack 7 outputs are unaffected.
+        return out + (CRLB,) if CRLB is not None else out

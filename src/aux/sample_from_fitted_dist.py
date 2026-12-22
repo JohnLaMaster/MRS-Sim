@@ -75,12 +75,8 @@ def sample_from_copula(
     independently from its fitted marginal, this function preserves the
     inter-parameter correlation structure by embedding those marginals inside a
     Gaussian copula whose Gaussian correlation matrix ``R`` is derived from the
-    Spearman rank correlation matrix ``corr_matrix`` via the standard relation
-
-        R_ij = 2 sin(pi * rho_s_ij / 6)
-
-    This relation is exact for bivariate-normal margins and is a good
-    approximation for general continuous marginals.
+    correlation matrix ``corr_matrix`` of the normal-score transformed data. 
+    This is a semiparametric Gaussian copula estimator.
 
     The JSON at ``dist_json_path`` must list variables in the same order as the
     rows and columns of ``corr_matrix``.  Each entry maps a canonical label to a
@@ -157,20 +153,35 @@ def sample_from_copula(
     if len(dist_db) == 0:
         return params
     
-    corr_matrix = loadmat(corr_matrix)
-    corr_matrix = corr_matrix["corr"]
-    corr_matrix = np.delete(corr_matrix, -2, 0)
-    corr_matrix = np.delete(corr_matrix, -2, 1)
-    n = corr_matrix.shape[0] 
-    order = list(range(n)) 
-    # Move 26 and 27 to the end 
-    for idx in [27, 26]: 
-        order.append(order.pop(idx)) 
-    # Move the element currently at -3 to before position 52 
-    item = order.pop(-3) 
-    order.insert(52, item) 
-    # Reorder rows and columns together 
-    corr_matrix = corr_matrix[np.ix_(order, order)]
+    corr_mat = loadmat(corr_matrix, simplify_cells=True)
+    if "labels" in corr_mat:
+        # Labelled correlation matrix (findParamDist.py --findCorr): keep only the
+        # variables present in the JSON, in the JSON's order, matched by name.
+        labels = [str(l).strip() for l in np.atleast_1d(corr_mat["labels"])]
+        corr_full = np.asarray(corr_mat["corr"], dtype=np.float64)
+        missing = [k for k in dist_db if k not in labels]
+        if missing:
+            raise KeyError(f"JSON variables missing from the correlation matrix labels: {missing}")
+        dropped = [l for l in labels if l not in dist_db]
+        if dropped:
+            print(f"sample_from_copula: dropping from correlation matrix (not in JSON): {dropped}")
+        sel = [labels.index(k) for k in dist_db]
+        corr_matrix = corr_full[np.ix_(sel, sel)]
+    else:
+        # Legacy unlabelled matrix: manually delete/reorder a few of the variables
+        corr_matrix = corr_mat["corr"]
+        corr_matrix = np.delete(corr_matrix, -2, 0)
+        corr_matrix = np.delete(corr_matrix, -2, 1)
+        n = corr_matrix.shape[0]
+        order = list(range(n))
+        # Move 26 and 27 to the end
+        for idx in [27, 26]:
+            order.append(order.pop(idx))
+        # Move the element currently at -3 to before position 52
+        item = order.pop(-3)
+        order.insert(52, item)
+        # Reorder rows and columns together
+        corr_matrix = corr_matrix[np.ix_(order, order)]
     
 
     # ------------------------------------------------------------------
@@ -243,6 +254,19 @@ def sample_from_copula(
             continue
 
         # ----------------------------------------------------------
+        # Priority 1b: the whole JSON key is mapped directly to an ind
+        # key through name_map (e.g. "Cr_SNR" -> "snr"). Without this,
+        # "Cr_SNR" would be split into prefix "Cr" and written into the
+        # Cr amplitude column.
+        # ----------------------------------------------------------
+        if json_key_l in name_map_l and name_map_l[json_key_l] in ind:
+            col_idx = ind[name_map_l[json_key_l]]
+            if isinstance(col_idx, tuple):
+                col_idx = col_idx[0] if len(col_idx) == 1 else list(col_idx)
+            col_targets.append(col_idx)
+            continue
+
+        # ----------------------------------------------------------
         # Priority 2: prefixed key  "{metabolite}_{parameter}".
         # Covers amplitudes, Lorentzian linewidths, frequency shifts,
         # and any other per-metabolite per-parameter combination.
@@ -302,22 +326,19 @@ def sample_from_copula(
             col_targets.append(col_idx)
 
     # ------------------------------------------------------------------
-    # Convert the Spearman rank correlation matrix to the Gaussian copula
-    # correlation matrix R using the van der Waerden approximation:
+    # The Gaussian copula is parameterized by the correlation matrix of the
+    # latent normal variables. This matrix was estimated beforehand by
+    # transforming each variable with its empirical CDF followed by the
+    # inverse standard normal CDF (normal-score or van der Waerden
+    # transformation) and computing the Pearson correlation matrix of the
+    # transformed variables.
     #
-    #     R_ij = 2 sin(pi * rho_s_ij / 6)
-    #
-    # This is exact for bivariate-normal marginals and is a well-known
-    # first-order approximation for general continuous marginals.
-    # np.fill_diagonal enforces exact ones on the diagonal after the
-    # element-wise transform, which may perturb them slightly.
-    # nearest_psd then projects R onto the cone of positive semi-definite
-    # matrices by clipping negative eigenvalues to a small epsilon, guarding
-    # against numerical issues introduced by the transform or data noise.
+    # As a numerical safeguard, the estimated correlation matrix is
+    # projected onto the nearest positive semi-definite correlation matrix
+    # before multivariate normal sampling. This works by clipping small negative
+    # eigenvalues introduced by numerical error or finite sample noise.
     # ------------------------------------------------------------------
-    R = 2.0 * np.sin(np.pi * corr_matrix / 6.0)
-    np.fill_diagonal(R, 1.0)
-    R = nearest_psd(R)
+    R = nearest_psd(corr_matrix)
 
     # ------------------------------------------------------------------
     # Draw batch_size joint samples from the Gaussian copula.

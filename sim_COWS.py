@@ -12,7 +12,10 @@ from src.mainFcns import _save, prepare, simulate
 from src.aux.sample_from_fitted_dist import populate_params_from_distributions, sample_from_copula
 from types import SimpleNamespace
 
+
 sys.path.append('../')
+
+PI = torch.pi
 
 
 def sample(inputs):
@@ -23,7 +26,10 @@ def sample(inputs):
     # params = torch.ones((27, ind['overall'][-1]+1)).uniform_(0,1)
     params, _ = normalize(params, noisy=-1, denom=None) 
     # normalization converts the range from [0,1) to [0,1].
-    baselines, res_water = None, None
+    baselines, res_water = config.baseline, config.reswater
+    print('baselines {}, res_water {}'.format(baselines, res_water))
+    print('baselines cfg {}, res_water cfg {}'.format(type(baseline_cfg), type(resWater_cfg)))
+    # True, True #None, None
     
     # print("ind: {}".format(ind))
     
@@ -37,7 +43,8 @@ def sample(inputs):
     # Quantify parameters
     # params = pm.quantify_params(params)
     # for target_key in ["ampl", "lorentzLB", "freqShift", "d", "g", "f_shifts", "ph0", "ph1"]:
-    name_map = {
+    # JSON (Osprey) name -> MRS-Sim basis name. Can be overridden by "name_map" in the config.
+    name_map = getattr(config, 'name_map', None) or {
         "Cr_SNR": "snr",
         "CrCH2": "cr391",
         "Cr": "crno391",
@@ -94,8 +101,15 @@ def sample(inputs):
     Should you want to use different distributions for some of the parameters, the following can be used as a 
     guide. Defining different distributions can be done before OR after quantifying the parameters.
     '''
-    
 
+    # Only relevant for basis sets where Cr/PCr are split into 391/No391 and 393/No393 parts
+    if 'crno391' in ind and 'cr391' in ind:
+        params[:,ind['crno391']] = params[:,ind['cr391']]
+    if 'pcrno393' in ind and 'pcr393' in ind:
+        params[:,ind['pcrno393']] = params[:,ind['pcr393']]
+    # params[:,ind['f_shift']] /= (config.B0 * 42.577 * 2 * PI)
+    params[:,ind['f_shifts']] /= (config.B0 * 42.577)# * 2 * PI)
+    params[:,ind['snr']].uniform_(5,30)
     params[:,ind['ecc'][0]] = 0
     params[:,ind['ecc'][1]] = 0
 
@@ -115,7 +129,7 @@ def sample(inputs):
     # params[0,:].fill_(0.0)
     # print("params\n",params[0:5,0:25])
     # print(params.shape)
-    totalEntries = 1
+    # totalEntries = 1
     # params = params[0:2,:]
     
     # print(params)
@@ -142,6 +156,10 @@ if __name__=='__main__':
         sampled = load_parameters(args.parameters, prepare(args.config_file))
     else:
         sampled = sample(prepare(args.config_file))
+    
+    r, b = sampled[1], sampled[2]
+    
+    # print(f'baselines type {type(b)}; residual_water type {type(r)}')
 
     path = simulate(sampled,args=args)
 
@@ -151,18 +169,6 @@ if __name__=='__main__':
 
 
 """
-$ python ./src/30ms_echo_publication.py --config_file './src/config/templates/B0_samples.json' --savedir './dataset/B0_samples'
-
-$ python ./src/30ms_echo_publication.py --config_file './src/templates/EC_samples.json' --savedir './dataset/EC_samples'
-
-$ python ./src/30ms_echo_publication.py --config_file './src/transient_samples.json' --savedir './dataset/transient_samples'
-
-$ python ./src/30ms_echo_publication.py --config_file './src/coil_combined_clean.json' --savedir './dataset/CC_30ms_clean'
-
-$ python ./src/30ms_echo_publication.py --config_file './src/coil_combined_with_artifacts.json' --savedir './dataset/CC_30ms_with_artifacts'
-
-$ python PRESS_30ms_sample_for_Kelley.py --config_file './src/config/kelley.json' --savedir './dataset/VERI_sample'
-
 $ python sim_COWS.py --config_file './src/config/cows.json' --savedir './dataset/COWS'
 
 """

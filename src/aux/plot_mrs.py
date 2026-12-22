@@ -218,6 +218,8 @@ def main():
         spec_real = spec_real / denom
         bl_real   = bl_real / denom
         rw_real   = rw_real / denom
+        
+        bl_real = -1*np.flip(bl_real)
 
         # Amplitudes are stored per-metabolite as params.<key>, each shape [1, batch].
         # Stack them in MET_KEYS order to get a [N_met] vector for this index.
@@ -254,6 +256,7 @@ def main():
 
         # ── 4. Reconstructed fit ──────────────────────────────────
         fit_real = (met_spectra.sum(axis=0) + bl_real) 
+        # fit_real = met_spectra.sum(axis=0)
         fit_real = fit_real / np.amax(fit_real) * np.amax(spec_real)
 
         # ── 5. Figure layout ──────────────────────────────────────
@@ -275,7 +278,7 @@ def main():
 
         # ── 6. Top spectrum (data + model components) ────────────────
         # ax.axvline(x=0, color="silver", lw=2.8, zorder=0)
-        ax.plot(ppm, spec_real*rx + offset, color="black", lw=0.9, label="data", zorder=2)
+        ax.plot(ppm, np.flip(spec_real)*rx + offset, color="black", lw=0.9, label="data", zorder=2)
 
         if SHOW_FIT:
             ax.plot(ppm, fit_real*rx + offset, color="red", lw=0.9, label="fit", zorder=3)

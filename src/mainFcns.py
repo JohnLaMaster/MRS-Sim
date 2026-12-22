@@ -88,7 +88,9 @@ def _save(path: str,
           snr: dict,
           cropRange: list, 
           ppm: np.ndarray,
-          header: dict):
+          header: dict,
+          crlb: dict=None,
+          crlb_info: dict=None):
     print('>>> Saving Spectra')
     base, _ = os.path.split(path)
     os.makedirs(base, exist_ok=True)
@@ -104,6 +106,9 @@ def _save(path: str,
              'ppm': ppm,
              'header': header
             }
+    if crlb is not None:
+        mdict['CRLB'] = crlb
+        mdict['CRLB_info'] = crlb_info
     io_savemat(path + '.mat', do_compression=True, mdict=mdict)
     print(path + '.mat')
     return path + '.mat'
@@ -111,7 +116,7 @@ def _save(path: str,
 
 
 def simulate(inputs, args=None):
-    config, resWater_cfg, baseline_cfg, pm, l, ind, p, totalEntries, params, baseline, reswater = inputs
+    config, resWater_cfg, baseline_cfg, pm, l, ind, p, totalEntries, params, presim_baseline, presim_reswater = inputs
     '''
     Begin simulating and saving the spectra
     '''
@@ -124,6 +129,8 @@ def simulate(inputs, args=None):
     counter = 0
     for i in range(0,config.totalEntries,step):
         n = i+step if i+step<=params.shape[0] else i+(params.shape[0])
+        # b = sample_baselines(n-i, **baseline_cfg)
+        # print(f'type(b): {type(b)}')
         outputs = pm.forward(params=params[i:n,:], 
                              diff_edit=None,
                              b0=config.b0,
@@ -148,20 +155,25 @@ def simulate(inputs, args=None):
                              coil_fshift=config.coil_fshift,
                              residual_water=sample_resWater(n-i, **resWater_cfg) if resWater_cfg else False,
                              drop_prob=config.drop_prob,
-                             presim={'baseline':baseline,'reswater':reswater})
+                             presim={'baseline':presim_baseline,'reswater':presim_reswater},
+                             compute_crlb=getattr(config, 'crlb', False),
+                             crlb_cfg=getattr(config, 'crlb_cfg', None))
+        crlb_step, crlb_info = outputs[7] if len(outputs) > 7 else (None, None)
         ppm = pm.ppm.numpy()
 
         if first:
-            spectra, fit, baseline, reswater, parameters, quantities, snr = outputs
+            spectra, fit, baseline, reswater, parameters, quantities, snr = outputs[:7]
+            crlb = crlb_step
             first = False
         else:
             spectra = np.concatenate([spectra, outputs[0]], axis=0)
             fit = np.concatenate([fit, outputs[1]], axis=0)
-            baseline = np.concatenate([baseline, outputs[2]], axis=0) if baseline else None
-            reswater = np.concatenate([reswater, outputs[3]], axis=0) if reswater else None
+            baseline = np.concatenate([baseline, outputs[2]], axis=0) if baseline is not None else None
+            reswater = np.concatenate([reswater, outputs[3]], axis=0) if reswater is not None else None
             parameters = np.concatenate([parameters, outputs[4]], axis=0)
             quantities = concat_dict(quantities, outputs[5])
             snr = concat_dict(snr, outputs[6])
+            crlb = concat_dict(crlb, crlb_step) if crlb is not None else None
         if config.totalEntries>threshold and (i+step) % threshold==0:
             new_path = _save(path=path + '_{}'.format(counter), 
                              spectra=spectra, 
@@ -173,14 +185,15 @@ def simulate(inputs, args=None):
                              snr=snr, 
                              cropRange=pm.cropRange, 
                              ppm=ppm,
-                             header=config.header)
+                             header=config.header,
+                             crlb=crlb, crlb_info=crlb_info)
             print('new_path: ',new_path)
             if config.NIfTIMRS:
                 save2nifti.forward(datapath=new_path)
             first = True
             counter += 1
             print('>>> ** {} ** <<<'.format(counter))
-        elif ((i+step) >= params.shape[0]) or (config.totalEntries<=threshold):
+        elif ((i+step) >= params.shape[0]):
             new_path = _save(path=path + '_{}'.format(counter), 
                              spectra=spectra, 
                              fits=fit,
@@ -191,9 +204,9 @@ def simulate(inputs, args=None):
                              snr=snr, 
                              cropRange=pm.cropRange, 
                              ppm=ppm,
-                             header=config.header)
+                             header=config.header,
+                             crlb=crlb, crlb_info=crlb_info)
             print('new_path: ',new_path)
             if config.NIfTIMRS:
                 save2nifti.forward(datapath=new_path)
-        del spectra, fit, baseline, reswater, parameters, quantities
     return path

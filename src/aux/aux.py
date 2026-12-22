@@ -112,9 +112,9 @@ def complex_exp(signal: torch.Tensor,
 def concat_dict(target: dict,
                 new: dict,
                ) -> np.ndarray:
-    assert([(key in target.keys().lower()) for key in new.keys().lower()])
+    assert set(new.keys()) == set(target.keys()), (sorted(target.keys()), sorted(new.keys()))
     for k, v in new.items():
-        target[k] = np.concatenate([target[k], v], axis=0)
+        target[k] = concat_dict(target[k], v) if isinstance(v, dict) else np.concatenate([target[k], v], axis=0)
     return target
 
 
