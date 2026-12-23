@@ -1452,6 +1452,7 @@ class PhysicsModel(nn.Module):
                 snr_filter: float=False,
                 compute_crlb: bool=False,
                 crlb_cfg: dict=None,
+                metab_snr: bool=True,
                ) -> torch.Tensor:
         
         if params.ndim==1: params = params.unsqueeze(0) # Allows batchSize = 1
@@ -1539,10 +1540,12 @@ class PhysicsModel(nn.Module):
         # Metabolite-level signal levels (noiseless, before any artifacts):
         #   power:    |FID[0]| of each metabolite (time domain, proportional to its area)
         #   spectral: max(real(spectrum)) of each metabolite (peak height)
-        _f = fid.sum(dim=-3) if fid.ndim==5 else fid      # combine individual spins
-        pSNR = _f[...,0].norm(dim=-1)                       # [bS, metab]
-        sSNR = Fourier_Transform(_f)[...,0,:].amax(dim=-1)  # [bS, metab]
-        del _f
+        # (optional: metab_snr=False skips them)
+        if metab_snr:
+            _f = fid.sum(dim=-3) if fid.ndim==5 else fid      # combine individual spins
+            pSNR = _f[...,0].norm(dim=-1)                       # [bS, metab]
+            sSNR = Fourier_Transform(_f)[...,0,:].amax(dim=-1)  # [bS, metab]
+            del _f
         # sSNR = Fourier_Transform(fid).max(dim=-1, keepdims=True).values
         # sSNR = sSNR[...,0,:]
         # sSNR = sSNR.unsqueeze(-2)
@@ -1593,10 +1596,13 @@ class PhysicsModel(nn.Module):
             # Both are linear SNRs: signal / one standard deviation of the noise in the same domain.
             # Noise std is taken from the real channel; with several transients it is averaged
             # over them (i.e. the SNR of a single transient).
-            sigma_t = noise_vec[...,0,:].std(dim=-1).reshape(noise_vec.shape[0], -1).mean(dim=-1)
-            sigma_f = Fourier_Transform(noise_vec)[...,0,:].std(dim=-1).reshape(noise_vec.shape[0], -1).mean(dim=-1)
-            pSNR = pSNR / sigma_t.unsqueeze(-1)   # [bS, metab]
-            sSNR = sSNR / sigma_f.unsqueeze(-1)   # [bS, metab]
+            if metab_snr:
+                sigma_t = noise_vec[...,0,:].std(dim=-1).reshape(noise_vec.shape[0], -1).mean(dim=-1)
+                sigma_f = Fourier_Transform(noise_vec)[...,0,:].std(dim=-1).reshape(noise_vec.shape[0], -1).mean(dim=-1)
+                pSNR = pSNR / sigma_t.unsqueeze(-1)   # [bS, metab]
+                sSNR = sSNR / sigma_f.unsqueeze(-1)   # [bS, metab]
+            else:
+                pSNR = sSNR = None
         else:
             pSNR = None
             sSNR = None
@@ -1888,6 +1894,7 @@ class PhysicsModel(nn.Module):
         quantities = torch2numpy(quantities)
         
         if not isinstance(SNR, type(None)):
+            SNR = {k: v for k, v in SNR.items() if v is not None}   # empty without noise / metab_snr
             for k, v in SNR.items():
                 SNR[k] = v.numpy() if v.any() else -1
 

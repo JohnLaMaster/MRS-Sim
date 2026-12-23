@@ -1,0 +1,50 @@
+Metabolite,Abbrv.,MRS-Sim
+Acetone,Ac,Ac
+Acetoacetate,AcAc,AcAc
+Acetate,Ace,Ace
+2-Hydroxyglutarate,2HG,aHG
+Alanine,Ala,Ala
+Ascorbate,Asc,Asc
+Aspartate,Asp,Asp
+Adenosine triphosphate,ATP,ATP
+beta-hydroxybutyrate,bHB,bHB
+beta-hydroxyglutarate,bHG,bHG
+Choline,Ch,Ch
+Creatine,Cr,Cr
+Cystathionine,Cystathionine,Cth
+Ethanolamine,Eth,Eth
+Ethanol,EtOH,EtOH
+γ-aminobutyric acid,GABA,GABA
+Glucose,Glc,Glc
+α-glucose,GlcA,GlcA
+β-glucose,GlcB,GlcB
+Glutamine,Gln,Gln
+Glutamate,Glu,Glu
+Glycine,Gly,Gly
+Glycerol,Glycerol,Glyc
+Glycero-phosphocholine,GPC,GPC
+Glutathione,GSH,GSH
+Histidine,Hist,Hist
+Homocarnosine,Hom,Hom
+Isoleucine,Ile,Ile
+Lactate,Lac,Lac
+Leucine,Leu,Leu
+Myo-inositol,mI,mI
+Methanol,Mth,Mth
+N-Acetylaspartic Acid,NAA,NAA
+N-Acetylaspartylglutamic Acid,NAAG,NAAG
+Nicotinamide adenine dinucleotide,NAD,NAD
+Phenylalanine,PA,PA
+Phosphoryl-choline,PCh,PCh
+Phosphocreatine,PCr,PCr
+Phosphoryl-ethanolamine,PE,PE
+Pyruvate,Pyr,Pyr
+Serine,Ser,Ser
+Scyllo-inositol,sI,sI
+Succinate,Suc,Suc
+Taurine,Tau,Tau
+Threonine,Thr,Thr
+Tryptophan,Try,Try
+Tyrosine,Tyr,Tyr
+Valine,Val,Val
+Water,Water,Water

@@ -7,6 +7,8 @@ from pathlib import Path
 import numpy as np
 import scipy.io as sio
 
+from ..osprey_units import convert_spec, in_mrssim_units, is_line_shift
+
 REPO = Path(__file__).resolve().parents[2]
 BASIS_DIR = REPO / 'src' / 'basis_sets'
 CONFIG_DIR = REPO / 'src' / 'config'
@@ -163,6 +165,8 @@ class AppState:
         if p and (REPO / p).exists():
             with open(REPO / p) as f:
                 self.copula = json.load(f)
+            if not in_mrssim_units(str(REPO / p)):   # line shifts fitted in Osprey units: show them in Hz
+                self.copula = {k: (convert_spec(v) if is_line_shift(k) else v) for k, v in self.copula.items()}
 
     # ---------------------------------------------------------------- helpers
     @property

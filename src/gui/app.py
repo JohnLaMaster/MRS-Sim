@@ -4,6 +4,7 @@ from pathlib import Path
 from nicegui import app, ui
 
 from . import dropzone, theme
+from .database_tab import DatabaseTab
 from .design import DesignTab
 from .fit_tab import FitTab
 from .run_tab import RunTab
@@ -30,6 +31,7 @@ def index(tab: str = 'design'):
     design = DesignTab(s, status)
     runner = RunTab(s, status)
     fit = FitTab(s, status, on_use=lambda: design.refresh())
+    database = DatabaseTab(s, status, on_send=lambda: (design.refresh(), runner.sync()))
 
     def set_dark(v):
         s.dark = v
@@ -38,12 +40,14 @@ def index(tab: str = 'design'):
         mode_btn.props(f"icon={'light_mode' if v else 'dark_mode'}")
         design.restyle()
         fit.result.refresh()
+        database.right.refresh()
 
     def set_accent(name):
         s.accent = name
         theme.apply(s.dark, name)
         design.restyle()
         fit.result.refresh()
+        database.right.refresh()
 
     async def open_cfg():
         p = await FilePicker(s.path or CONFIG_DIR, suffixes={'.json'}, title='Open config')
@@ -56,6 +60,7 @@ def index(tab: str = 'design'):
             return
         cfg_name.text = s.name
         design.refresh()
+        database.refresh()
         runner.sync()
         ui.notify(f'Opened {s.name}')
 
@@ -87,6 +92,7 @@ def index(tab: str = 'design'):
         with ui.tabs().classes('tabbar q-ml-lg') as tabs:
             t_fit = ui.tab('Fit distributions')
             t_design = ui.tab('Design')
+            t_db = ui.tab('Database')
             t_run = ui.tab('Run & export')
         ui.space()
         with ui.row().classes('items-center gap-1 raised q-px-sm').style('height: 34px'):
@@ -102,15 +108,21 @@ def index(tab: str = 'design'):
         mode_btn = ui.button(icon='light_mode' if s.dark else 'dark_mode',
                              on_click=lambda: set_dark(not s.dark)).props('flat dense').tooltip('Light / dark')
 
-    start = {'fit': t_fit, 'run': t_run}.get(tab.lower(), t_design)
+    start = {'fit': t_fit, 'run': t_run, 'database': t_db, 'db': t_db}.get(tab.lower(), t_design)
     with ui.tab_panels(tabs, value=start).classes('w-full q-pa-md').style('background: transparent'):
         with ui.tab_panel(t_fit):
             fit.build()
         with ui.tab_panel(t_design):
             design.build()
+        with ui.tab_panel(t_db):
+            database.build()
         with ui.tab_panel(t_run):
             runner.build()
-    tabs.on_value_change(lambda e: runner.sync())
+    def tab_changed(e):
+        runner.sync()
+        if e.value == 'Database':
+            database.refresh()   # the basis set may have changed on the Design tab
+    tabs.on_value_change(tab_changed)
 
     with ui.footer().classes('items-center q-px-md').style('height: 28px; border-top: 1px solid var(--border); font-size: 11px'):
         footer_status['label'] = ui.label('ready').classes('muted')

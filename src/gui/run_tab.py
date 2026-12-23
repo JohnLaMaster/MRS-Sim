@@ -8,6 +8,7 @@ from pathlib import Path
 
 from nicegui import run, ui
 
+from .. import database as db
 from ..engine import PROGRESS_PREFIX, detect_devices
 from .state import REPO
 from .widgets import FilePicker, rel
@@ -77,6 +78,8 @@ class RunTab:
             ui.checkbox('Spectra, fits and parameters (.mat)', value=True).props('dense disable')
             ui.checkbox('NIfTI-MRS', value=bool(c.get('NIfTIMRS')),
                         on_change=lambda e: c.__setitem__('NIfTIMRS', e.value)).props('dense')
+            self.snr_box = ui.checkbox('Metabolite-level SNRs (.mat + .csv)', value=bool(c.get('metab_snr', True)),
+                                       on_change=lambda e: c.__setitem__('metab_snr', e.value)).props('dense')
             self.crlb_box = ui.checkbox('CRLBs (set on the Design tab)', value=bool(c.get('crlb'))).props('dense disable')
             with ui.column().classes('w-full gap-1').style('border: 1px dashed var(--border); border-radius: 9px; padding: 12px'):
                 ui.checkbox('MRSsynMRS report (.xlsx + .pdf)', value=j['report'],
@@ -122,6 +125,44 @@ class RunTab:
             self.summary = ui.column().classes('w-full gap-0')
             with self.summary:
                 ui.label('No run yet in this session.').classes('muted')
+        self.references()
+
+    @ui.refreshable_method
+    def references(self):
+        refs = db.references_for(self.s.cfg)
+        with ui.column().classes('panel w-full gap-2'):
+            with ui.row().classes('w-full items-center justify-between'):
+                ui.label('References').classes('label-caps')
+                ui.button('references.bib', icon='download', on_click=self.download_bib).props('flat dense no-caps')
+            ui.label('Written as references.bib next to the dataset. MRS-Sim is always cited; the copula adds '
+                     'Augmentrum and Osprey; values sent from the Database tab add their sources.') \
+                .classes('muted').style('font-size: 11px')
+            for r in refs:
+                fixed = r['key'] == refs[0]['key'] and r['label'] == 'MRS-Sim'
+                with ui.row().classes('w-full items-start no-wrap gap-2').style('border-top: 1px solid var(--border); padding-top: 6px'):
+                    ui.checkbox(value=r['selected'], on_change=lambda e, k=r['key']: self.toggle_ref(k, e.value)) \
+                        .props('dense' + (' disable' if fixed else ''))
+                    with ui.column().classes('gap-0').style('min-width: 0'):
+                        ui.label(r['label']).style('font-weight: 600')
+                        ui.label(f"{r['key']} · {r['why']}").classes('mono muted').style('font-size: 11px; word-break: break-all')
+            sel = [r for r in refs if r['selected']]
+            with ui.expansion(f'BibTeX ({len(sel)} entries)').classes('w-full').props('dense'):
+                ui.code('\n\n'.join(r['bibtex'] for r in sel), language='bibtex').classes('w-full') \
+                    .style('max-height: 320px; overflow: auto; font-size: 11px')
+            if not refs:
+                ui.label('No references: sync the database on the Database tab.').classes('muted')
+
+    def toggle_ref(self, key, on):
+        excl = self.s.cfg.setdefault('report', {}).setdefault('references_exclude', [])
+        if on and key in excl:
+            excl.remove(key)
+        elif not on and key not in excl:
+            excl.append(key)
+        self.references.refresh()
+
+    def download_bib(self):
+        refs = [r for r in db.references_for(self.s.cfg) if r['selected']]
+        ui.download.content('\n\n'.join(r['bibtex'] for r in refs) + '\n', 'references.bib')
 
     def _summary(self, rows):
         self.summary.clear()
@@ -265,3 +306,5 @@ class RunTab:
     def sync(self):
         """Called when the Design tab may have changed settings shown here."""
         self.crlb_box.value = bool(self.s.cfg.get('crlb'))
+        self.snr_box.value = bool(self.s.cfg.get('metab_snr', True))
+        self.references.refresh()

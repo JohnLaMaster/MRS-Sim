@@ -1,0 +1,282 @@
+{
+ "synced": "2026-12-23 13:49",
+ "sheets": {
+  "metabolites": {
+   "title": "1H Metabolite Descriptions",
+   "url": "https://docs.google.com/spreadsheets/d/e/2PACX-1vTFxppt3G4ZP4mQ9Il14yua0uN5AYPxJzMJnfNRVllg6k6dF24pwMSSxK9Mz2XJefZfPaepd4MQpOiA/pubhtml?gid=1730619270&single=true",
+   "rows": 207,
+   "name_lines": {
+    "Water": [
+     "Water"
+    ],
+    "Aspartate": [
+     "Aspartate"
+    ],
+    "Glucose, α-anomer (36% = 0.36 protons)": [
+     "Glucose, α-anomer",
+     "(36% = 0.36 protons)"
+    ],
+    "Lactate": [
+     "Lactate"
+    ],
+    "Creatine": [
+     "Creatine"
+    ],
+    "Phosphocreatine": [
+     "Phosphocreatine"
+    ],
+    "Glucose, β-anomer (64% = 0.64 protons)": [
+     "Glucose, β-anomer",
+     "(64% = 0.64 protons)"
+    ],
+    "Choline": [
+     "Choline"
+    ],
+    "alpha-Hydroxyglutarate 2-Hydroxyglutarate [1]": [
+     "alpha-Hydroxyglutarate",
+     "2-Hydroxyglutarate [1]"
+    ],
+    "Cystathione [12+1]": [
+     "Cystathione [12+1]"
+    ],
+    "N-acetylaspartate": [
+     "N-acetylaspartate"
+    ],
+    "Serine": [
+     "Serine"
+    ],
+    "Tryptophan": [
+     "Tryptophan"
+    ],
+    "Threonine": [
+     "Threonine"
+    ],
+    "Glycerol": [
+     "Glycerol"
+    ],
+    "Phosphorylcholine": [
+     "Phosphorylcholine"
+    ],
+    "Ascorbic Acid": [
+     "Ascorbic Acid"
+    ],
+    "Phenylalanine": [
+     "Phenylalanine"
+    ],
+    "Ethanolamine": [
+     "Ethanolamine"
+    ],
+    "γ-Aminobutyric acid": [
+     "γ-Aminobutyric acid"
+    ],
+    "Tyrosine": [
+     "Tyrosine"
+    ],
+    "Acetate": [
+     "Acetate"
+    ],
+    "Valine": [
+     "Valine"
+    ],
+    "Pyruvate": [
+     "Pyruvate"
+    ],
+    "Glucose                           36% / 64% α/β-anomer": [
+     "Glucose",
+     "36% / 64% α/β-anomer"
+    ],
+    "Glutamine": [
+     "Glutamine"
+    ],
+    "Alanine": [
+     "Alanine"
+    ],
+    "scyllo-Inositol": [
+     "scyllo-Inositol"
+    ],
+    "Taurine": [
+     "Taurine"
+    ],
+    "Glycerophospho- choline   2-2' is stored as 1'-1'": [
+     "Glycerophospho-",
+     "choline",
+     "2-2' is stored as 1'-1'"
+    ],
+    "Succinate": [
+     "Succinate"
+    ],
+    "Glycine": [
+     "Glycine"
+    ],
+    "Citrate [12+2]": [
+     "Citrate [12+2]"
+    ],
+    "Homocarnosine": [
+     "Homocarnosine"
+    ],
+    "Phosphoethanolamine": [
+     "Phosphoethanolamine"
+    ],
+    "myo-Inositol": [
+     "myo-Inositol"
+    ],
+    "Glutamate": [
+     "Glutamate"
+    ],
+    "N-acetylaspartyl- glutamate": [
+     "N-acetylaspartyl-",
+     "glutamate"
+    ],
+    "Glutathione": [
+     "Glutathione"
+    ]
+   }
+  },
+  "nuisance": {
+   "title": "1H Nuisance Signals",
+   "url": "https://docs.google.com/spreadsheets/d/e/2PACX-1vTFxppt3G4ZP4mQ9Il14yua0uN5AYPxJzMJnfNRVllg6k6dF24pwMSSxK9Mz2XJefZfPaepd4MQpOiA/pubhtml?gid=344727318&single=true",
+   "rows": 28
+  },
+  "coupling": {
+   "title": "Scalar Coupling Constants",
+   "url": "https://docs.google.com/spreadsheets/d/e/2PACX-1vTFxppt3G4ZP4mQ9Il14yua0uN5AYPxJzMJnfNRVllg6k6dF24pwMSSxK9Mz2XJefZfPaepd4MQpOiA/pubhtml?gid=1072391978&single=true",
+   "rows": 231
+  },
+  "t2conc": {
+   "title": "T2 and concentration ranges (combined pathological and physiological) from Gudmundson's Meta-Analysis",
+   "url": "https://docs.google.com/spreadsheets/d/e/2PACX-1vTFxppt3G4ZP4mQ9Il14yua0uN5AYPxJzMJnfNRVllg6k6dF24pwMSSxK9Mz2XJefZfPaepd4MQpOiA/pubhtml?gid=2062021082&single=true",
+   "rows": 66
+  },
+  "abbreviations": {
+   "title": "Metabolite Abbreviations",
+   "url": "https://docs.google.com/spreadsheets/d/e/2PACX-1vTFxppt3G4ZP4mQ9Il14yua0uN5AYPxJzMJnfNRVllg6k6dF24pwMSSxK9Mz2XJefZfPaepd4MQpOiA/pubhtml?gid=1332941663&single=true",
+   "rows": 50
+  },
+  "citations": {
+   "title": "Citations",
+   "url": "https://docs.google.com/spreadsheets/d/e/2PACX-1vTFxppt3G4ZP4mQ9Il14yua0uN5AYPxJzMJnfNRVllg6k6dF24pwMSSxK9Mz2XJefZfPaepd4MQpOiA/pubhtml?gid=1870677180&single=true",
+   "rows": 22
+  }
+ },
+ "citations": {
+  "1": {
+   "nucleus": "¹H",
+   "text": "Choi, C. G., Ganji, S. K., DeBerardinis, R. J., Hatanpaa, K. J., Rakheja, D., Kovacs, Z., Yang, X., Mashimo, T., Raisanen, J. M., Marin-Valencia, I., Pascual, J. M., Madden, C. J., Mickey, B. E., Malloy, C. R., Bachoo, R., & Maher, E. A. (2012). 2-hydroxyglutarate detection by magnetic resonance spectroscopy in IDH-mutated patients with gliomas. Nature Medicine, 18(4), 624–629. https://doi.org/10.1038/nm.2682",
+   "doi": "10.1038/nm.2682",
+   "key": "db1_Choi_2012"
+  },
+  "2": {
+   "nucleus": "¹H",
+   "text": "De Graaf, R. A. (2007). In Vivo NMR Spectroscopy: Principles and Techniques. Second Edition. John Wiley & Sons.",
+   "doi": null,
+   "key": "db2_DeGraaf_2007"
+  },
+  "3": {
+   "nucleus": "¹H",
+   "text": "De Graaf, R. A. (2019). In Vivo NMR Spectroscopy: Principles and Techniques. Third Edition. John Wiley & Sons.",
+   "doi": null,
+   "key": "db3_DeGraaf_2019"
+  },
+  "4": {
+   "nucleus": "¹H",
+   "text": "Govindaraju, V., Young, K., & Maudsley, A. A. (2015). Corrigendum: proton NMR chemical shifts and coupling constants for brain metabolites. Govindaraju V, Young K, Maudsley AA, NMR Biomed. 2000; 13: 129-153. NMR in biomedicine, 28(7), 923–924. https://doi.org/10.1002/nbm.3336",
+   "doi": "10.1002/nbm.3336",
+   "key": "db4_Govind_2015"
+  },
+  "5": {
+   "nucleus": "¹H",
+   "text": "Govindaraju, V., Young, K., & Maudsley, A. A. (2000). Proton NMR chemical shifts and coupling constants for brain metabolites. NMR in biomedicine, 13(3), 129–153. https://doi.org/10.1002/1099-1492(200005)13:3<129::aid-nbm619>3.0.co;2-v",
+   "doi": "10.1002/1099-1492(200005)13:3<129::aid-nbm619>3.0.co;2-v",
+   "key": "db5_Govindaraju_2000"
+  },
+  "6": {
+   "nucleus": "¹H",
+   "text": "Gudmundson, A. T., Koo, A., Virovka, A., Amirault, A. L., Soo, M., Cho, J. H., Oeltzschner, G., Edden, R. A. E., & Stark, C. E. L. (2023). Meta-analysis and open-source database for in vivo brain Magnetic Resonance spectroscopy in health and disease. Analytical Biochemistry, 676, 115227. Https://doi.org/10.1016/j.ab.2023.115227",
+   "doi": "10.1016/j.ab.2023.115227",
+   "key": "db6_Gudmundson_2023"
+  },
+  "7": {
+   "nucleus": "¹H",
+   "text": "Hamilton, G., Yokoo, T., Bydder, M., Cruite, I., Schroeder, M. E., Sirlin, C. B., & Middleton, M. S. (2010). In vivo characterization of the liver fat 1H MR spectrum. NMR in Biomedicine, 24(7), 784–790. https://doi.org/10.1002/nbm.1622",
+   "doi": "10.1002/nbm.1622",
+   "key": "db7_Hamilton_2010"
+  },
+  "8": {
+   "nucleus": "¹H",
+   "text": "Landheer, Karl, et al. “Magnetic Resonance Spectrum Simulator (MARSS), a Novel Software Package for Fast and Computationally Efficient Basis Set Simulation.” NMR in Biomedicine, vol. 34, no. 5, 17 July 2019, https://doi.org/10.1002/nbm.4129. Accessed 21 Aug. 2023.",
+   "doi": "10.1002/nbm.4129",
+   "key": "db8_Landheer_2019"
+  },
+  "9": {
+   "nucleus": "¹H",
+   "text": "Near, J., Andersson, J., Maron, E., Mekle, R., Gruetter, R., Cowen, P. J., & Jezzard, P. (2013). Unedited in vivo detection and quantification of γ-aminobutyric acid in the occipital cortex using short-TE MRS at 3 T. NMR in Biomedicine, 26(11), 1353–1362. https://doi.org/10.1002/nbm.2960",
+   "doi": "10.1002/nbm.2960",
+   "key": "db9_Near_2013"
+  },
+  "10": {
+   "nucleus": "¹H",
+   "text": "Wermter, F., Mitschke, N., Bock, C., & Dreher, W. (2017). Temperature dependence of 1H NMR chemical shifts and its influence on estimated metabolite concentrations. Magnetic Resonance Materials in Physics Biology and Medicine, 30(6), 579–590. https://doi.org/10.1007/s10334-017-0642-z",
+   "doi": "10.1007/s10334-017-0642-z",
+   "key": "db10_Wermter_2017"
+  },
+  "11": {
+   "nucleus": "¹H",
+   "text": "Wyss, P., Bianchini, C., Scheidegger, M., Giapitzakis, I., Hock, A., Fuchs, A., & Henning, A. (2018). In vivo estimation of transverse relaxation time constant (T2 ) of 17 human brain metabolites at 3T. Magnetic Resonance in Medicine, 80(2), 452–461. https://doi.org/10.1002/mrm.27067",
+   "doi": "10.1002/mrm.27067",
+   "key": "db11_Wyss_2018"
+  },
+  "12": {
+   "nucleus": "¹H",
+   "text": "Tkáč, Ivan. NMR parameters of metabolites – Refined CMRR version. (2017). Unpublished.",
+   "doi": null,
+   "key": "db12_Tkac_2017"
+  },
+  "12+1": {
+   "nucleus": "¹H",
+   "text": "doi: 10.1002/mrm.27810",
+   "doi": "10.1002/mrm.27810",
+   "key": "db12p1_Branzoli_2019"
+  },
+  "12+2": {
+   "nucleus": "¹H",
+   "text": "doi: https://doi.org/10.1002/mrm.24946",
+   "doi": "10.1002/mrm.24946",
+   "key": "db12p2_Choi_2013"
+  },
+  "13": {
+   "nucleus": "³¹P",
+   "text": "https://doi.org/10.1002/nbm.3291",
+   "doi": "10.1002/nbm.3291",
+   "key": "db13_Deelchand_2015"
+  },
+  "14": {
+   "nucleus": "³¹P",
+   "text": "https://doi.org/10.1016/j.bspc.2020.101967",
+   "doi": "10.1016/j.bspc.2020.101967",
+   "key": "db14_SantosDiaz_2020"
+  },
+  "15": {
+   "nucleus": "³¹P",
+   "text": "https://doi.org/10.1002/nbm.3384",
+   "doi": "10.1002/nbm.3384",
+   "key": "db15_Ren_2015"
+  },
+  "16": {
+   "nucleus": "³¹P",
+   "text": "https://doi.org/10.1002/mrm.1910370525",
+   "doi": "10.1002/mrm.1910370525",
+   "key": "db16_Jung_1997"
+  },
+  "17": {
+   "nucleus": "³¹P",
+   "text": "https://doi.org/10.1016/j.ab.2017.01.018",
+   "doi": "10.1016/j.ab.2017.01.018",
+   "key": "db17_Valkovic_2017"
+  }
+ },
+ "builtin": {
+  "mrssim": "LaMaster_2025",
+  "osprey": "Oeltzschner_2020",
+  "augmentrum": "LaMaster_Augmentrum"
+ }
+}

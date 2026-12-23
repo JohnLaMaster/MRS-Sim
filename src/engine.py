@@ -44,6 +44,7 @@ from scipy import stats
 
 from .aux.sample_from_fitted_dist import resolve_column_targets, sample_from_copula
 from .mainFcns import prepare, simulate
+from .osprey_units import in_mrssim_units, is_line_shift
 
 __all__ = ['DEFAULT_NAME_MAP', 'SUFFIX_TO_IND', 'GLOBAL_PARAM_MAP', 'runtime_config',
            'build', 'sample_parameters', 'parameter_summary', 'run', 'preview', 'detect_devices']
@@ -191,6 +192,15 @@ def sample_parameters(cfg: dict, built, n: int = None, seed: int = None, log=pri
             for k in keep:
                 written.update(cop_targets[k])
                 info[k] = 'copula'
+            if not in_mrssim_units(cop['distributions']):
+                # fitted before findParamDist converted Osprey's line shifts (rad/s, opposite sign): convert
+                # the draws, which keeps their correlations with every other label
+                shifted = [k for k in keep if is_line_shift(k)]
+                for k in shifted:
+                    for c in cop_targets[k]:
+                        params[:, c] = -params[:, c] / (2 * np.pi)
+                if shifted:
+                    log(f'copula: {len(shifted)} line shifts converted from Osprey rad/s to Hz (-f / 2π)')
 
     # 2) Independent distributions and fixed values
     for k, spec in overrides.items():
@@ -413,6 +423,11 @@ def run(cfg: dict, savedir: str, totalEntries: int = None, stepSize: int = 1000,
                                       'folder': os.path.join('series', label)})
         with open(os.path.join(savedir, 'series.json'), 'w') as f:
             json.dump(series, f, indent=2)
+    try:
+        from .database import write_bib
+        log(f'references.bib: {write_bib(cfg, os.path.join(savedir, "references.bib"))} entries')
+    except Exception as e:  # noqa: BLE001  (no database snapshot: the dataset is still fine)
+        log(f'references.bib not written: {e}')
     with open(os.path.join(savedir, 'parameter_summary.json'), 'w') as f:
         json.dump(parameter_summary(params, built, cfg, info), f, indent=1)
     if report:
@@ -428,6 +443,7 @@ def preview(cfg: dict, n: int = 4, seed: int = None):
     cfg['totalEntries'] = int(n)
     cfg['crlb'] = False
     cfg['NIfTIMRS'] = False
+    cfg['fids'] = False   # the preview plots spectra; a dataset saved as FIDs ("fids": true) is time-domain
     captured = {}
 
     def keep(done, total, outputs):

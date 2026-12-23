@@ -23,6 +23,7 @@ from . import theme
 from .dropzone import drop_target
 from .state import REPO
 from .widgets import FilePicker, rel
+from ..osprey_units import convert as osprey_to_mrssim, convert_spec, in_mrssim_units, is_line_shift
 
 # Mirrors findParamDist.TAGS: only these variables are read from fitting_parameters.mat
 TAGS = ('ampl', 'lorentzLB', 'gaussLB', 'freqShift', 'SNR', 'ph0', 'ph1')
@@ -55,7 +56,7 @@ def read_values(files: tuple) -> dict:
         for k, v in d.items():
             if k.startswith('__') or k == 'header' or not any(t in k for t in TAGS):
                 continue
-            v = np.atleast_1d(np.asarray(v, dtype=float))
+            v = osprey_to_mrssim(k, np.atleast_1d(np.asarray(v, dtype=float)))   # as findParamDist fits them
             cols = v.reshape(v.shape[0], -1) if v.ndim > 1 else v[:, None]   # [num_params, n_subjects]
             for j in range(cols.shape[0]):
                 fam = k if k in ('ampl', 'lorentzLB', 'freqShift') else 'other'
@@ -97,6 +98,12 @@ def load_result(folder: str) -> dict:
         m = sio.loadmat(cm, simplify_cells=True)
         res['corr'] = np.asarray(m['corr'], dtype=float)
         res['labels'] = [str(x).strip() for x in np.atleast_1d(m.get('labels', []))]
+    res['legacy'] = bool(res['best']) and not in_mrssim_units(str(best))
+    if res['legacy']:   # fitted on Osprey's line shifts (rad/s, opposite sign): show them in Hz like the data
+        res['best'] = {k: (convert_spec(v) if is_line_shift(k) else v) for k, v in res['best'].items()}
+        if res['corr'] is not None and len(res['labels']) == len(res['corr']):
+            sgn = np.array([-1.0 if is_line_shift(l) else 1.0 for l in res['labels']])
+            res['corr'] = res['corr'] * np.outer(sgn, sgn)
     return res
 
 
@@ -115,7 +122,7 @@ class FitTab:
         f = state.fit = getattr(state, 'fit', None) or {
             'sources': [], 'mode': 'Each + pooled', 'outdir': str(REPO / 'dataset' / 'fits'),
             'candidates': 'common', 'custom': 'norm,lognorm,gamma,truncnorm', 'metric': 'sumsquare_error',
-            'nbest': 5, 'bootstrap': True, 'boot_n': 50, 'boot_reps': 100, 'timeout': 30, 'corr': True,
+            'nbest': 5, 'bootstrap': True, 'boot_n': 50, 'boot_reps': 100, 'early_stop': True, 'timeout': 30, 'corr': True,
             'selected': None, 'filter': '', 'results': {}, 'view_tag': None, 'view_label': None}
         self.f = f
         self.procs = []
@@ -189,6 +196,20 @@ class FitTab:
                     ui.label('×').classes('muted')
                     ui.number(value=f['boot_reps'], min=1, format='%.0f', on_change=lambda e: e.value and f.__setitem__('boot_reps', int(e.value))) \
                         .props('dense outlined').style('width: 74px').tooltip('repetitions')
+            with line('Early stop'):
+                ui.switch('Stop early when the ranking is stable', value=f.setdefault('early_stop', True), on_change=lambda e: f.__setitem__('early_stop', e.value)) \
+                    .props('dense').bind_visibility_from(f, 'bootstrap') \
+                    .tooltip('Fit the repetitions in rounds of 10 and stop once the 5 best distributions have '
+                             'not changed for 3 rounds (never before 20 repetitions). Same result as the full '
+                             'run when the ranking has settled; the log says how many repetitions were used.')
+            with ui.row().classes('w-full items-center justify-end gap-1 no-wrap') \
+                    .bind_visibility_from(f, 'early_stop', backward=lambda v: bool(v and f.get('bootstrap'))):
+                for key, default, tip, suf in (('es_round', 10, 'repetitions per round between checks', 'reps'),
+                                               ('es_patience', 3, 'rounds without a change before stopping', 'rounds'),
+                                               ('es_min', 20, 'never stop before this many repetitions', 'min')):
+                    ui.number(value=f.setdefault(key, default), min=1, format='%.0f', suffix=suf,
+                              on_change=lambda e, key=key: e.value and f.__setitem__(key, int(e.value))) \
+                        .props('dense outlined').style('width: 96px').tooltip(tip)
             with line('Timeout'):
                 ui.label('Timeout per fit')
                 ui.number(value=f['timeout'], min=1, format='%.0f', suffix='s',
@@ -365,7 +386,7 @@ class FitTab:
             jobs.append(('ALL', list(self.all_files()), out / 'ALL'))
         return jobs
 
-    def command(self, files, savedir, labels):
+    def command(self, files, savedir, labels, workers=1):
         f = self.f
         fams = sorted({family_of(l) for l in labels})
         cmd = [sys.executable, '-u', 'src/findParamDist.py', '--paramPath', ','.join(files),
@@ -378,7 +399,10 @@ class FitTab:
         else:
             cmd += ['--distributions', f['custom'].replace(' ', '')]
         if f['bootstrap']:
-            cmd += ['--bootstrapping', f"{f['boot_n']},{f['boot_reps']}"]
+            cmd += ['--bootstrapping', f"{f['boot_n']},{f['boot_reps']}", '--workers', str(workers)]
+            if f.get('early_stop'):
+                cmd += ['--earlyStop', '--roundSize', str(f.get('es_round', 10)),
+                        '--patience', str(f.get('es_patience', 3)), '--minReps', str(f.get('es_min', 20))]
         if f['corr']:
             cmd.append('--findCorr')
         return cmd
@@ -424,7 +448,7 @@ class FitTab:
 
         async def one(tag, files, savedir):
             savedir.mkdir(parents=True, exist_ok=True)
-            cmd = self.command(files, savedir, labels)
+            cmd = self.command(files, savedir, labels, workers=max(1, (os.cpu_count() or 1) // len(jobs)))
             self.log.push(f'[{tag}] {len(files)} files → {rel(str(savedir))}')
             p = await asyncio.create_subprocess_exec(*cmd, cwd=str(REPO), env={**os.environ, 'PYTHONUNBUFFERED': '1', 'MPLBACKEND': 'Agg'},
                                                      stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
@@ -437,7 +461,7 @@ class FitTab:
                     if SAVED_RE.search(t):
                         done['n'] += 1
                         tick()
-                    elif t.startswith(('Saved correlation', 'corr.shape')):
+                    elif t.startswith(('Saved correlation', 'corr.shape', 'bootstrap:')):
                         self.log.push(f'[{tag}] {t}')
 
             async def read_err():

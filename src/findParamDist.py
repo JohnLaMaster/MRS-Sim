@@ -24,6 +24,7 @@ from types import GeneratorType
 from typing import Tuple, Optional
 
 from aux.aux import calculate_copula_R
+from osprey_units import convert as osprey_to_mrssim, write_units
 
 sys.path.append('../')
 
@@ -35,6 +36,35 @@ NONNEGATIVE_DIST = [
 ]
 
 TAGS = ['ampl','lorentzLB','gaussLB','freqShift','SNR','ph0','ph1']
+
+_POOL = None   # process pool for the bootstrap repetitions (created on first use, reused for every variable)
+
+
+def _quiet_fitter():
+    """fitter logs one INFO line per distribution and fit (millions of lines with bootstrapping)."""
+    try:
+        from loguru import logger
+        logger.disable('fitter')
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def _bootstrap_scores(job):
+    """One bootstrap repetition in a worker: fit every candidate to one resample (serially: the
+    parallelism is across repetitions) and return its goodness-of-fit scores."""
+    sample, dist, timeout, metric = job
+    _quiet_fitter()
+    fb = Fitter(data=sample, distributions=dist, timeout=timeout)
+    fb.fit(progress=False, max_workers=1)
+    return fb.df_errors[metric].reindex(dist)
+
+
+def _pool(workers):
+    global _POOL
+    if _POOL is None:
+        from concurrent.futures import ProcessPoolExecutor
+        _POOL = ProcessPoolExecutor(max_workers=workers, initializer=_quiet_fitter)
+    return _POOL
 
 
 def loadParams(parameters_path: Optional[str | list | None], ) -> Tuple:
@@ -91,6 +121,7 @@ def loadParams(parameters_path: Optional[str | list | None], ) -> Tuple:
             # print('key: ', k)
             if isinstance(v, float): v = np.array([v])
             if v.ndim==1: v = np.expand_dims(v, axis=1)
+            v = osprey_to_mrssim(k, np.asarray(v, dtype=float))   # per-metabolite freqShift: rad/s -> Hz
             temp[k] = v.T  # [num_params, n_subjects] -> [n_subjects, num_params]
             # temp[k] = np.concatenate([temp[k], v.T], axis=0)  # [num_params, n_subjects] -> [n_subjects, num_params]
 
@@ -162,31 +193,54 @@ def findDistribution(v: np.ndarray,
         if n_reps <= 0:
             raise ValueError("bootstrap n_reps must be positive")
 
-        rng = np.random.default_rng()
+        rng = np.random.default_rng(getattr(args, 'seed', None))
 
         # Collect bootstrap ranks
         rank_sum = pd.Series(0.0, index=dist, dtype=float)
         seen_count = pd.Series(0, index=dist, dtype=int)
 
-        for _ in range(n_reps):
-            sample = rng.choice(data_full, size=sample_size, replace=True)
+        # The repetitions are independent: draw every resample here (reproducible with --seed) and fit
+        # them in parallel, one repetition per worker process
+        jobs = [(rng.choice(data_full, size=sample_size, replace=True), dist, args.timeout, metric)
+                for _ in range(n_reps)]
+        workers = int(getattr(args, 'workers', 1) or 1)
 
-            fb = Fitter(data=sample, distributions=dist, timeout=args.timeout)
-            fb.fit(progress=False)
+        def run(batch):
+            if workers > 1:
+                return list(_pool(workers).map(_bootstrap_scores, batch,
+                                               chunksize=max(1, len(batch) // (4 * workers))))
+            return [_bootstrap_scores(j) for j in batch]
 
-            # df_errors is the score table; lower is better for the usual methods
-            scores = fb.df_errors[metric].reindex(dist)
-
-            # Make failed fits rank worst
-            scores = scores.replace([np.inf, -np.inf], np.nan).fillna(np.inf)
-
-            ranks = scores.rank(method="average", ascending=True)
-
-            rank_sum = rank_sum.add(ranks, fill_value=0.0)
-            seen_count = seen_count.add(scores.notna().astype(int), fill_value=0)
+        # Early stopping (--earlyStop): fit the repetitions in rounds and stop once the top-k set (the
+        # candidates of the final refit) has not changed for `patience` rounds after at least `min_reps`
+        # repetitions. The resamples are all drawn above, so a stopped run equals the first reps of a full one.
+        early = bool(getattr(args, 'earlyStop', False))
+        round_size = max(2 * workers, int(getattr(args, 'roundSize', 10) or 10)) if early else n_reps
+        patience = int(getattr(args, 'patience', 3) or 3)
+        min_reps = int(getattr(args, 'minReps', 20) or 20)
+        done, stable, last_top = 0, 0, None
+        while done < n_reps:
+            batch = jobs[done:done + round_size]
+            for scores in run(batch):
+                # df_errors is the score table; lower is better for the usual methods
+                # Make failed fits rank worst
+                scores = scores.replace([np.inf, -np.inf], np.nan).fillna(np.inf)
+                ranks = scores.rank(method="average", ascending=True)
+                rank_sum = rank_sum.add(ranks, fill_value=0.0)
+                seen_count = seen_count.add(scores.notna().astype(int), fill_value=0)
+            done += len(batch)
+            if early:
+                top = set((rank_sum / done).sort_values().index[:top_k])   # the final refit uses this set
+                stable = stable + 1 if top == last_top else 0
+                last_top = top
+                if done >= min_reps and stable >= patience:
+                    break
+        if early:
+            print(f'bootstrap: {done} of {n_reps} repetitions'
+                  f'{" (ranking stable, stopped early)" if done < n_reps else ""}')
 
         # Mean rank across bootstrap repetitions
-        mean_rank = rank_sum / n_reps
+        mean_rank = rank_sum / done
 
         # Pick top-k distributions by aggregated rank
         top_dists = mean_rank.sort_values().index[:top_k].tolist()
@@ -200,7 +254,7 @@ def findDistribution(v: np.ndarray,
         f_final.bootstrap_rank_mean = mean_rank
         f_final.bootstrap_top_distributions = top_dists
         f_final.bootstrap_metric = metric
-        f_final.bootstrap_n_reps = n_reps
+        f_final.bootstrap_n_reps = done
         f_final.bootstrap_sample_size = sample_size
 
         yield f_final
@@ -339,6 +393,7 @@ def main(args):
                             best = existing
                         with open(best_path, 'w') as file:
                             json.dump(best, file, indent=4, separators=(',', ': '))
+                        write_units(savedir)
 
                         print(f'Saved summary of fitting parameter distributions at: {summary_path}')
                         print(f'Saved fitting parameter distributions at: {best_path}')
@@ -375,9 +430,18 @@ if __name__=='__main__':
     parser.add_argument('--bootstrapping', type=str, default=False, help='Uses bootstrapping to test the distributions.')
     parser.add_argument('--nofindDist', action='store_true', default=False, help='Uses bootstrapping to test the distributions.')
     parser.add_argument('--findCorr', action='store_true', default=False, help='Uses bootstrapping to test the distributions.')
+    parser.add_argument('--workers', type=int, default=os.cpu_count(), help='Processes for the bootstrap repetitions (1 = serial). With several findParamDist runs at once, split the cores between them.')
+    parser.add_argument('--earlyStop', action='store_true', default=False, help='Stop the bootstrap once the ranking of the 5 best distributions is stable (see --patience, --minReps, --roundSize).')
+    parser.add_argument('--patience', type=int, default=3, help='Early stop after this many rounds without a change in the ranking.')
+    parser.add_argument('--minReps', type=int, default=20, help='Early stop never before this many repetitions.')
+    parser.add_argument('--roundSize', type=int, default=10, help='Repetitions per round between ranking checks (at least 2 per worker).')
+    parser.add_argument('--seed', type=int, default=None, help='Seed for the bootstrap resampling.')
+    parser.add_argument('--verbose', action='store_true', default=False, help="Keep fitter's per-distribution log lines.")
     parser.add_argument('--labels', type=str, default=None, help='Comma-separated variable labels to analyse (e.g. NAA_ampl,Cr_SNR); default: every variable of --paramKeys.')
     
     args = parser.parse_args()
+    if not args.verbose:
+        _quiet_fitter()
     if args.labels:
         args.labels = set(args.labels.split(','))
 

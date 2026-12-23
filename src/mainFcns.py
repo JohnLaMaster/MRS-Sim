@@ -104,11 +104,13 @@ def _save(path: str,
              'residual_water': reswater if not isinstance(reswater, type(None)) else [],
              'params': parameters,
              'quantities': quantities,
-             'SNR': snr,
              'cropRange': cropRange,
              'ppm': ppm,
              'header': header
             }
+    if snr:   # metabolite-level SNRs (optional, config "metab_snr")
+        mdict['SNR'] = snr
+        _save_snr_table(path, snr, parameters)
     if crlb is not None:
         mdict['CRLB'] = crlb
         mdict['CRLB_info'] = crlb_info
@@ -116,6 +118,26 @@ def _save(path: str,
     print(path + '.mat')
     return path + '.mat'
 
+
+
+def _save_snr_table(path: str, snr: dict, parameters):
+    """<path>_SNR.csv: one row per spectrum, the sampled target SNR and every metabolite's spectral and
+    power SNR (both linear: signal / one standard deviation of the noise in the same domain)."""
+    import pandas as pd
+    try:
+        spectral = np.asarray(snr['spectral'], dtype=float)
+        power = np.asarray(snr.get('power'), dtype=float)
+        names = list(parameters.keys())[:spectral.shape[1]] if isinstance(parameters, dict) \
+            else [f'metab{i}' for i in range(spectral.shape[1])]   # metabolite columns come first
+        cols = {}
+        if isinstance(parameters, dict) and 'snr' in parameters:
+            cols['target_SNR'] = np.asarray(parameters['snr'], dtype=float).ravel()
+        df = pd.concat([pd.DataFrame(cols),
+                        pd.DataFrame(spectral, columns=[f'{n}_spectralSNR' for n in names]),
+                        pd.DataFrame(power, columns=[f'{n}_powerSNR' for n in names])], axis=1)
+        df.to_csv(path + '_SNR.csv', index_label='spectrum', float_format='%.6g')
+    except Exception as e:  # noqa: BLE001  (the .mat keeps the values either way)
+        print(f'metabolite-level SNR table not written: {e}')
 
 
 def simulate(inputs, args=None, progress=None):
@@ -161,7 +183,8 @@ def simulate(inputs, args=None, progress=None):
                              drop_prob=config.drop_prob,
                              presim={'baseline':presim_baseline,'reswater':presim_reswater},
                              compute_crlb=getattr(config, 'crlb', False),
-                             crlb_cfg=getattr(config, 'crlb_cfg', None))
+                             crlb_cfg=getattr(config, 'crlb_cfg', None),
+                             metab_snr=getattr(config, 'metab_snr', True))
         crlb_step, crlb_info = outputs[7] if len(outputs) > 7 else (None, None)
         ppm = pm.ppm.numpy()
         if progress is not None:

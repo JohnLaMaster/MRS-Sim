@@ -17,7 +17,7 @@ from .widgets import FilePicker, dict_editor, rel
 
 DISTS = ['uniform', 'norm', 'lognorm', 'truncnorm', 'halfnorm', 'gamma', 'beta', 'weibull_min',
          'nakagami', 'cauchy', 'expon', 'vonmises']
-UNITS = {'ampl': '[a.u.]', 'lorentzLB': 'Hz', 'freqShift': 'Hz', 'gaussLB': 'Hz', 'gaussLB_MM': 'Hz',
+UNITS = {'ampl': '[a.u.]', 'lorentzLB': 's⁻¹', 'freqShift': 'Hz', 'gaussLB': 's⁻²', 'gaussLB_MM': 's⁻²',
          'global_freqShift': 'Hz', 'ph0': '°', 'ph1': '°', 'SNR': '—'}
 
 with open(CONFIG_DIR / 'config_template.json') as _f:
@@ -142,24 +142,24 @@ class DesignTab:
 
         def num(label, key, fmt='%.4g', suffix=None):
             with ui.column().classes('gap-0'):
-                ui.label(label).classes('muted').style('font-size: 10px; text-transform: uppercase; letter-spacing: .06em')
+                ui.label(label).classes('muted').style('font-size: 11px')
                 ui.number(value=cfg.get(key), format=fmt, suffix=suffix,
                           on_change=lambda e, key=key: self.set(key, e.value)).props('dense outlined')
 
         with ui.grid(columns=2).classes('w-full gap-2'):
             num('B0', 'B0', '%.4f', 'T')
             with ui.column().classes('gap-0'):
-                ui.label('Carrier freq.').classes('muted').style('font-size: 10px; text-transform: uppercase; letter-spacing: .06em')
+                ui.label('Carrier freq.').classes('muted').style('font-size: 11px')
                 self.carrier = ui.label(f'{self.s.carrier_MHz():.2f} MHz').classes('mono').style('padding: 6px 0')
             num('Reference freq.', 'ppm_ref', '%.3f', 'ppm')
             num('Spectral width', 'spectralwidth', '%.0f', 'Hz')
             num('Points', 'spectrum_length', '%.0f')
             num('TE', 'TE', '%.3g', 'ms')
             with ui.column().classes('gap-0'):
-                ui.label('Vendor').classes('muted').style('font-size: 10px; text-transform: uppercase; letter-spacing: .06em')
+                ui.label('Vendor').classes('muted').style('font-size: 11px')
                 ui.input(value=cfg.get('vendor', ''), on_change=lambda e: self.set('vendor', e.value)).props('dense outlined')
             with ui.column().classes('gap-0'):
-                ui.label('Fit window').classes('muted').style('font-size: 10px; text-transform: uppercase; letter-spacing: .06em')
+                ui.label('Fit window').classes('muted').style('font-size: 11px')
                 cr = cfg.get('cropRange', [0.2, 4.2])
                 ui.input(value=f'{cr[0]}, {cr[1]}', on_change=self.set_crop).props('dense outlined suffix=ppm')
         if hdr:
@@ -264,7 +264,7 @@ class DesignTab:
             with ui.element('table').classes('ptable w-full').style('border-collapse: collapse; min-width: 640px'):
                 with ui.element('tr'):
                     for h in ('Parameter', 'Source', 'Distribution & parameters', 'Unit'):
-                        with ui.element('th'):
+                        with ui.element('th').style('text-align: right' if h == 'Unit' else ''):
                             ui.label(h)
                 for fam, title in (('ampl', 'Amplitudes'), ('lorentzLB', 'Lorentzian LB')):
                     self.group_row(fam, f'{title} ({len(groups[fam])})', groups[fam], mets)
@@ -308,6 +308,10 @@ class DesignTab:
                 else:
                     ui.label('per component; expand to edit' if common == 'Distribution' else
                              ('best fit per component' if common == 'Copula' else 'database range')).classes('mono muted')
+                n_db = sum(l in (self.s.cfg['sampling'].get('provenance') or {}) for l in labels)
+                if on and n_db:
+                    ui.label(f'{n_db} of {len(labels)} from the database').classes('mono') \
+                        .style('font-size: 11px; color: var(--accent)')
             with ui.element('td').style('text-align: right'):
                 ui.label(UNITS[fam]).classes('muted')
         if self.expanded[fam]:
@@ -331,6 +335,14 @@ class DesignTab:
                     ui.label('0 · component off').classes('mono muted')
                 elif src in ('Distribution', 'Fixed'):
                     self.spec_editor([label])
+                    p = (self.s.cfg['sampling'].get('provenance') or {}).get(label)
+                    if p:
+                        src = p.get('variant', '')
+                        if src.startswith('Recommended') and p.get('cites'):
+                            src += f" (from {p['cites']})"
+                        ui.label(f"database · {p.get('note', '')} · {src}") \
+                            .classes('mono').style('font-size: 11px; color: var(--accent); padding-top: 3px') \
+                            .tooltip(f"{p.get('metabolite', '')}{' ' + p['group'] if p.get('group') else ''}")
                 elif src == 'Copula':
                     name, kw = next(iter(self.s.copula[label].items()))
                     ui.label(name + '  ' + '  '.join(f'{k} {v:.3g}' for k, v in kw.items())).classes('mono muted')
@@ -350,7 +362,9 @@ class DesignTab:
 
     def set_source(self, labels, src):
         ov = self.s.overrides
+        prov = self.s.cfg['sampling'].get('provenance') or {}
         for l in labels:
+            prov.pop(l, None)   # no longer the database's values
             fitted = self.s.copula.get(l)
             if src == 'Copula' or src is None:
                 ov.pop(l, None)
@@ -391,6 +405,8 @@ class DesignTab:
                         .props('dense outlined').style('width: 84px')
 
     def change_dist(self, labels, name):
+        for l in labels:
+            (self.s.cfg['sampling'].get('provenance') or {}).pop(l, None)
         old = self.s.overrides[labels[0]]
         like = _median(old)
         new = _default_spec(name, like)
@@ -485,7 +501,10 @@ class DesignTab:
                       c.setdefault('crlb_cfg', copy.deepcopy(TEMPLATE_CRLB)), self.outputs.refresh())).props('dense')
             ui.switch('Magnitude spectra', value=bool(c.get('magnitude')),
                       on_change=lambda e: c.__setitem__('magnitude', e.value)).props('dense')
-            ui.label('Metabolite-level SNRs are always saved.').classes('muted').style('font-size: 12px')
+            ui.switch('Metabolite-level SNRs', value=bool(c.get('metab_snr', True)),
+                      on_change=lambda e: c.__setitem__('metab_snr', e.value)).props('dense') \
+                .tooltip('Spectral and power SNR of every component, saved in the .mat ("SNR") and as '
+                         'dataset_spectra_<n>_SNR.csv')
         if c.get('crlb'):
             with ui.column().classes('raised w-full gap-2').style('padding: 14px'):
                 with ui.row().classes('w-full items-baseline justify-between'):
@@ -505,8 +524,10 @@ class DesignTab:
                 .classes('muted').style('font-size: 11px')
 
     def figure(self):
+        # an explicit, reversed ppm range: with no data yet plotly would ignore autorange='reversed' and show 0 … 6
+        lo, hi = (self.preview_data or {}).get('cropRange') or self.s.cfg.get('cropRange') or [0.2, 4.2]
         lay = theme.plot_layout(self.s.dark, self.s.accent,
-                                xaxis=dict(autorange='reversed', title='ppm'), height=300)
+                                xaxis=dict(range=[hi, lo], autorange=False, title='ppm'), height=300)
         c = theme.colors(self.s.dark, self.s.accent)
         data = []
         d = self.preview_data
