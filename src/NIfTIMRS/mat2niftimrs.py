@@ -26,61 +26,28 @@ class Mat2NIfTI_MRS():
     def __init__(self,
                  combine_complex: bool=True,
                  test_output: bool=True,
+                 cfg: dict=None,
                  ):
-        NIFTIOrient = './src/NIfTIMRS/NIFTIOrient_object.pkl'
-        with open(NIFTIOrient,'rb') as file:
-            self.currNiftiOrientation = pickle.load(file)
-
         self.combine_complex = combine_complex
         self.test = test_output
+        self.cfg = dict(cfg or {})
 
 
-    def forward(self, 
+    def forward(self,
                 datapath: str,
                 reshape: list=None,
                 label: str=None
                ):
+        """Write <datapath stem>.nii.gz (noisy) and <stem>_noise_free.nii.gz next to the .mat file.
 
-        # Load the simualted data
-        with open(datapath, 'rb') as file:
-            # print('datapath: ',datapath)
-            data = loadmat_as_dict(file)
-            specDataCmplx = data['spectra']
-            header = data['header']
-
-        if isinstance(label,type(None)) and specDataCmplx.shape[1]>>1:
-            specDataCmplx = np.expand_dims(specDataCmplx[:,0,...], axis=1)
-        elif isinstance(label,str) and specDataCmplx.shape[1]>=2:
-            if "noise_free" in label.lower():
-                specDataCmplx = np.expand_dims(specDataCmplx[:,1,...], axis=1)
-            elif "filtered" in label.lower():
-                specDataCmplx = np.expand_dims(specDataCmplx[:,2,...], axis=1)
-                
-        # Combine real and imaginary to store as complex-valued
-        if self.combine_complex:
-            # print("specDataCmplx.shape before: ",specDataCmplx.shape)
-            specDataCmplx = specDataCmplx[...,0,:] + 1j*specDataCmplx[...,1,:]
-            # print("specDataCmplx.shape after: ",specDataCmplx.shape)
-            # specDataCmplx = np.squeeze(specDataCmplx,axis=-2)
-
-        # Reshape data to fit into the container
-        x, y = reshape if not isinstance(reshape, type(None)) else 1, 1
-        z = int(specDataCmplx.shape[0] / (x*y))
-        s = int(specDataCmplx.shape[-1])
-        specDataCmplx = specDataCmplx.reshape(x,y,z,s)
-
-        path, name = os.path.split(datapath)
-        save_name = os.path.splitext(name)[0]
-        if label: save_name = os.path.join(save_name, label)
-
-        # Define the metadata
-        json_full, meta_dict = self.set_metadata(name, header)
-
-        # Write the NIfTI files
-        self.write_NIfTIMRS(specDataCmplx, self.currNiftiOrientation, header, 
-                            json_full, path, save_name, meta_dict)
+        Uses src/NIfTIMRS/export.py, which follows the NIfTI-MRS standard and validates every file with
+        the reference nifti_mrs package. `reshape` and `label` are kept for compatibility and ignored.
+        """
+        from .export import export
+        return export(datapath, cfg=self.cfg, validate=self.test)
 
 
+    # ---- previous implementation, kept for reference (wrote spectra, not FIDs) ----
     def write_NIfTIMRS(self, 
                        specDataCmplx, 
                        currNiftiOrientation, 

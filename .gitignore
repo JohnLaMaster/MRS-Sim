@@ -33,3 +33,7 @@ temp.pdf
 .venv/
 src/gui/**/__pycache__/
 tests/**/__pycache__/
+
+# files dropped into the GUI
+dataset/uploads/
+src/basis_sets/uploaded/

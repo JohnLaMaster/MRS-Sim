@@ -21,6 +21,9 @@ What it adds on top of ``mainFcns.prepare`` / ``mainFcns.simulate``:
   given nowhere keep the default ranges (metabolite database / ``"parameters"``).
   Legacy configs with ``param_distributions`` / ``corr_matrix`` keep working.
 
+* Spectral series (``"series": {"members": [{"label": "TE80", "PM_basis_set": "..."}]}``): every sampled
+  draw is simulated again with each member's basis set, so the series share concentrations, line widths,
+  shifts, phases and SNR. Members go to ``<savedir>/series/<label>/``; the reference stays in ``<savedir>``.
 * Machine-readable progress lines on stdout, prefixed with ``@@MRSSIM ``.
 * The config actually used is written next to the output (``config_used.json``).
 """
@@ -28,6 +31,7 @@ import argparse
 import copy
 import json
 import os
+import re
 import sys
 import tempfile
 import time
@@ -298,6 +302,53 @@ def parameter_summary(params, built, cfg: dict, info: dict = None) -> dict:
 
 
 # --------------------------------------------------------------------------
+# Spectral series
+# --------------------------------------------------------------------------
+BASIS_HEADER_KEYS = (('B0', 'B0'), ('spectralwidth', 'spectralwidth'), ('TE', 'TE'), ('vendor', 'vendor'))
+
+
+def series_members(cfg: dict) -> list:
+    s = cfg.get('series') or {}
+    return [m for m in s.get('members', []) if m.get('PM_basis_set') and m.get('enabled', True)]
+
+
+def member_config(cfg: dict, member: dict) -> dict:
+    """The reference config with a member's basis set (and its header values) and overrides."""
+    from .gui.state import basis_info   # header reader shared with the GUI
+    c = copy.deepcopy(cfg)
+    c.pop('series', None)
+    c['PM_basis_set'] = member['PM_basis_set']
+    hdr = basis_info(member['PM_basis_set']).get('header', {})
+    for src, dst in BASIS_HEADER_KEYS:
+        if src in hdr:
+            c[dst] = hdr[src]
+    if 'Ns' in hdr:
+        c['basis_fcn_length'] = int(hdr['Ns'])
+    c.update(member.get('overrides') or {})
+    return c
+
+
+def map_parameters(params, ind_ref: dict, ind_member: dict, n_member: int):
+    """Copy the reference draws into a member model's column layout, by index name."""
+    out = torch.zeros(params.shape[0], n_member, dtype=params.dtype)
+    missing = []
+    for key, cols in ind_member.items():
+        if key in ('overall', 'metabolites', 'parameters'):
+            continue
+        if key not in ind_ref:
+            missing.append(key)
+            continue
+        src, dst = _flat(ind_ref[key]), _flat(cols)
+        if len(src) != len(dst):
+            missing.append(key)
+            continue
+        out[:, dst] = params[:, src]
+    if missing:
+        raise ValueError('the series member has components the reference lacks: ' + ', '.join(missing[:12]))
+    return out
+
+
+# --------------------------------------------------------------------------
 # Running
 # --------------------------------------------------------------------------
 def run(cfg: dict, savedir: str, totalEntries: int = None, stepSize: int = 1000,
@@ -319,10 +370,49 @@ def run(cfg: dict, savedir: str, totalEntries: int = None, stepSize: int = 1000,
     config = built[0]
     params, info = sample_parameters(cfg, built, seed=seed, log=log)
     # the model rescales some columns in place (e.g. the global shift), so simulate a copy
+    members = series_members(cfg)
+    same_draws = bool((cfg.get('series') or {}).get('same_baseline', True))
+    sim_seed = int(seed) if seed is not None else int(np.random.randint(0, 2**31 - 1))
+
+    def reseed():   # same baseline / residual-water / noise draws for every member of a series
+        if members and same_draws:
+            np.random.seed(sim_seed)
+            torch.manual_seed(sim_seed)
+
     inputs = (*built, params.clone(), getattr(config, 'baseline', None), getattr(config, 'reswater', None))
     args = SimpleNamespace(stepSize=int(stepSize), batchSize=int(batchSize), savedir=savedir)
-    path = simulate(inputs, args=args, progress=on_step)
+    reseed()
+    ref_step = on_step if (on_step is None or not members) else \
+        (lambda d, t, o: on_step(d, t * (len(members) + 1), o))
+    path = simulate(inputs, args=args, progress=ref_step)
     sio.savemat(path + '_sampled_parameters.mat', mdict={'params': params.numpy()})
+
+    if members:
+        ind_ref = built[5]
+        series = {'reference': {'label': (cfg.get('series') or {}).get('reference_label') or 'reference',
+                                'PM_basis_set': cfg.get('PM_basis_set'), 'TE': cfg.get('TE'), 'folder': '.'},
+                  'members': [], 'same_draws': same_draws, 'seed': sim_seed}
+        for k, m in enumerate(members):
+            label = re.sub(r'[^\w.-]+', '_', m.get('label') or f'member{k + 1}')
+            log(f'series: simulating {label} ({m["PM_basis_set"]})')
+            mcfg = member_config(cfg, m)
+            mbuilt = build(mcfg)
+            mparams = map_parameters(params, ind_ref, mbuilt[5], mbuilt[5]['overall'][-1] + 1)
+            mdir = os.path.join(savedir, 'series', label)
+            os.makedirs(mdir, exist_ok=True)
+            with open(os.path.join(mdir, 'config_used.json'), 'w') as f:
+                json.dump(mcfg, f, indent=2)
+            minputs = (*mbuilt, mparams.clone(), getattr(mbuilt[0], 'baseline', None),
+                       getattr(mbuilt[0], 'reswater', None))
+            step = None if on_step is None else (lambda d, t, o, k=k: on_step(d + (k + 1) * t, t * (len(members) + 1), o))
+            reseed()
+            mpath = simulate(minputs, args=SimpleNamespace(stepSize=int(stepSize), batchSize=int(batchSize),
+                                                           savedir=mdir), progress=step)
+            sio.savemat(mpath + '_sampled_parameters.mat', mdict={'params': mparams.numpy()})
+            series['members'].append({'label': label, 'PM_basis_set': m['PM_basis_set'], 'TE': mcfg.get('TE'),
+                                      'folder': os.path.join('series', label)})
+        with open(os.path.join(savedir, 'series.json'), 'w') as f:
+            json.dump(series, f, indent=2)
     with open(os.path.join(savedir, 'parameter_summary.json'), 'w') as f:
         json.dump(parameter_summary(params, built, cfg, info), f, indent=1)
     if report:
@@ -377,6 +467,7 @@ def main(argv=None):
 
     t0, nonfinite = time.time(), 0
     total = a.totalEntries or cfg.get('totalEntries')
+    total = total and total * (1 + len(series_members(cfg)))
     emit('start', total=total)
 
     def on_step(done, total_, outputs):

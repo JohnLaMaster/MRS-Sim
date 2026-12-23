@@ -10,8 +10,9 @@ from scipy import stats
 
 from .. import engine
 from . import theme
-from .state import (CONFIG_DIR, REPORT_MAIN, REPORT_MORE, REPO, basis_info, is_mm, labels_for,
+from .state import (BASIS_DIR, CONFIG_DIR, REPORT_MAIN, REPORT_MORE, REPO, basis_info, is_mm, labels_for,
                     list_basis_sets)
+from .dropzone import drop_target
 from .widgets import FilePicker, dict_editor, rel
 
 DISTS = ['uniform', 'norm', 'lognorm', 'truncnorm', 'halfnorm', 'gamma', 'beta', 'weibull_min',
@@ -84,6 +85,14 @@ def _median(spec):
         return 0.0
 
 
+def _real(x):
+    """Real channel of one signal ([transients,] re/im, Ns); transients are averaged."""
+    x = np.asarray(x)
+    while x.ndim > 2:
+        x = x.mean(axis=0)
+    return x[0]
+
+
 class DesignTab:
     def __init__(self, state, status):
         self.s = state
@@ -122,8 +131,11 @@ class DesignTab:
         cur = cfg.get('PM_basis_set')
         if cur and cur not in options:
             options.append(cur)
-        ui.select(options, value=cur, with_input=True, on_change=lambda e: self.set_basis(e.value)) \
-            .props('dense outlined options-dense').classes('w-full mono')
+        with ui.column().classes('w-full gap-0') as zone:
+            ui.select(options, value=cur, with_input=True, on_change=lambda e: self.set_basis(e.value)) \
+                .props('dense outlined options-dense').classes('w-full mono')
+            ui.label('Pick one, or drop a basis set (.mat) here').classes('muted').style('font-size: 11px')
+        drop_target(zone, 'basis', self.basis_dropped)
         if info.get('error'):
             ui.label(f'Could not read basis set: {info["error"]}').classes('muted')
         hdr = info.get('header', {})
@@ -186,15 +198,7 @@ class DesignTab:
                 cls = 'chip ' + ('chip-on' if on else 'chip-off') + (' chip-mm' if is_mm(c) else '')
                 ui.label(c).classes(cls).on('click', lambda c=c: self.toggle_component(c))
 
-        # Spectral series (planned)
-        with ui.column().classes('w-full gap-2').style('border: 1px dashed var(--border); border-radius: 9px; padding: 12px'):
-            with ui.row().classes('w-full items-center justify-between'):
-                ui.label('Spectral series').classes('font-semibold')
-                ui.label('Planned').classes('badge-planned')
-            ui.label('This config becomes the series reference; each added basis set (multi-TE, flip angle, '
-                     'diffusion, fMRS, editing, fingerprinting) reuses its sampled values.').classes('muted').style('font-size: 12px')
-            ui.switch('Same baseline per sample across the series').props('dense disable')
-            ui.button('+ Add basis set to series').props('outline disable')
+        self.series_panel()
 
     # ------------------------------------------------------------------ center
     def center(self):
@@ -511,10 +515,10 @@ class DesignTab:
             lo, hi = d['cropRange']
             m = (ppm >= lo) & (ppm <= hi)
             for i in range(d['spectra'].shape[0]):
-                data.append(dict(x=ppm[m].tolist(), y=d['spectra'][i, 0, 0, m].tolist(), mode='lines',
+                data.append(dict(x=ppm[m].tolist(), y=_real(d['spectra'][i, 0])[m].tolist(), mode='lines',
                                  line=dict(color=c['accent'], width=1.4 if i == 0 else 1),
                                  opacity=1.0 if i == 0 else 0.45, name=f'draw {i + 1}'))
-            data.append(dict(x=ppm[m].tolist(), y=d['fit'][0, 0, 0, m].tolist(), mode='lines',
+            data.append(dict(x=ppm[m].tolist(), y=_real(d['fit'][0, 1])[m].tolist(), mode='lines',
                              line=dict(color=c['violet'], width=1.6), name='noise-free'))
             if d.get('baseline') is not None and np.size(d['baseline']):
                 data.append(dict(x=ppm[m].tolist(), y=d['baseline'][0, 0, 0, m].tolist(), mode='lines',
@@ -564,6 +568,91 @@ class DesignTab:
             self.s.cfg['cropRange'] = [lo, hi]
         except ValueError:
             pass
+
+    # ------------------------------------------------------------------ spectral series
+    def series_panel(self):
+        c = self.s.cfg
+        ser = c.setdefault('series', {'members': [], 'same_baseline': True})
+        ser.setdefault('members', [])
+        with ui.column().classes('w-full gap-2').style('border: 1px dashed var(--border); border-radius: 9px; padding: 12px') as box:
+            with ui.row().classes('w-full items-center justify-between'):
+                ui.label('Spectral series').classes('font-semibold')
+                ui.label('Beta').classes('badge-planned')
+            ui.label('This config is the series reference. Every sampled draw is simulated again with each basis '
+                     'set below (multi-TE, flip angle, …): concentrations, line widths, shifts, phases and SNR are '
+                     'shared.').classes('muted').style('font-size: 12px')
+            ref_te = c.get('TE')
+            ui.label(f"reference · {Path(c.get('PM_basis_set') or '').name} · TE {ref_te} ms").classes('mono') \
+                .style('font-size: 11px')
+            chosen = {m.lower() for m in c.get('metabolites', [])}
+            for i, m in enumerate(ser['members']):
+                info = basis_info(m['PM_basis_set'])
+                comps = {x.lower() for x in info.get('components', [])}
+                missing = sorted(chosen - comps)
+                te = info.get('header', {}).get('TE')
+                with ui.column().classes('w-full gap-0 raised').style('padding: 6px 8px'):
+                    with ui.row().classes('w-full items-center no-wrap gap-2'):
+                        ui.input(value=m.get('label', ''), on_change=lambda e, m=m: m.__setitem__('label', e.value)) \
+                            .props('dense borderless').classes('mono').style('width: 72px; font-weight: 600')
+                        opts = list_basis_sets()
+                        if m['PM_basis_set'] not in opts:
+                            opts.append(m['PM_basis_set'])
+                        ui.select(opts, value=m['PM_basis_set'], with_input=True,
+                                  on_change=lambda e, m=m: self.set_member_basis(m, e.value)) \
+                            .props('dense borderless options-dense').classes('mono').style('flex: 1; min-width: 0; font-size: 11px')
+                        ui.button(icon='close', on_click=lambda i=i: self.remove_member(i)).props('flat dense round size=sm')
+                    detail = f'TE {te} ms' if te is not None else 'TE unknown'
+                    if missing:
+                        ui.label(f'{detail} · missing {", ".join(missing[:6])}' + (' …' if len(missing) > 6 else '')) \
+                            .style('font-size: 11px; color: var(--amber)')
+                    else:
+                        ui.label(f'{detail} · all {len(chosen)} components present').classes('muted').style('font-size: 11px')
+            ui.switch('Same baseline, residual water and noise draws across the series',
+                      value=bool(ser.get('same_baseline', True)),
+                      on_change=lambda e: ser.__setitem__('same_baseline', e.value)).props('dense')
+            ui.button('+ Add basis set to series', on_click=self.add_member).props('outline dense') \
+                .style('border-style: dashed')
+            ui.label('…or drop a basis set (.mat) here. Output: <dataset>/series/<label>/ and series.json.') \
+                .classes('muted').style('font-size: 11px')
+        drop_target(box, 'basis', self.members_dropped)
+
+    def _new_member(self, relpath):
+        ser = self.s.cfg['series']
+        te = basis_info(relpath).get('header', {}).get('TE')
+        label = f'TE{te:g}' if isinstance(te, (int, float)) else f'member{len(ser["members"]) + 1}'
+        taken = {m.get('label') for m in ser['members']}
+        base, k = label, 2
+        while label in taken:
+            label, k = f'{base}_{k}', k + 1
+        ser['members'].append({'label': label, 'PM_basis_set': relpath})
+
+    def add_member(self):
+        opts = [b for b in list_basis_sets() if b != self.s.cfg.get('PM_basis_set')]
+        self._new_member(opts[0] if opts else self.s.cfg.get('PM_basis_set'))
+        self.refresh()
+
+    def members_dropped(self, paths):
+        for p in paths:
+            basis_info.cache_clear()
+            self._new_member(Path(p).relative_to(BASIS_DIR).as_posix())
+        self.refresh()
+
+    def set_member_basis(self, m, relpath):
+        if relpath:
+            m['PM_basis_set'] = relpath
+            self.refresh()
+
+    def remove_member(self, i):
+        self.s.cfg['series']['members'].pop(i)
+        self.refresh()
+
+    def basis_dropped(self, paths):
+        if not paths:
+            return
+        relpath = Path(paths[-1]).relative_to(BASIS_DIR).as_posix()
+        basis_info.cache_clear()
+        self.set_basis(relpath)
+        ui.notify(f'Basis set {Path(relpath).name} added to src/basis_sets/uploaded', type='positive')
 
     def set_basis(self, relpath):
         c = self.s.cfg

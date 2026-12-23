@@ -3,7 +3,7 @@ from pathlib import Path
 
 from nicegui import app, ui
 
-from . import theme
+from . import dropzone, theme
 from .design import DesignTab
 from .fit_tab import FitTab
 from .run_tab import RunTab
@@ -17,6 +17,7 @@ STATE = AppState()   # one shared state: everyone connected to this server edits
 def index(tab: str = 'design'):
     s = STATE
     theme.install(s.accent)
+    dropzone.install()
     dark = ui.dark_mode(s.dark)
     theme.apply(s.dark, s.accent)
 
@@ -36,11 +37,13 @@ def index(tab: str = 'design'):
         theme.apply(v, s.accent)
         mode_btn.props(f"icon={'light_mode' if v else 'dark_mode'}")
         design.restyle()
+        fit.result.refresh()
 
     def set_accent(name):
         s.accent = name
         theme.apply(s.dark, name)
         design.restyle()
+        fit.result.refresh()
 
     async def open_cfg():
         p = await FilePicker(s.path or CONFIG_DIR, suffixes={'.json'}, title='Open config')
@@ -118,4 +121,5 @@ def index(tab: str = 'design'):
 def register():
     """Register the page and static assets (call once before ui.run)."""
     app.add_static_files('/gui-assets', str(ASSETS))
+    dropzone.register()
     ui.page('/', title='MRS-Sim')(index)

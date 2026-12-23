@@ -20,6 +20,7 @@ from nicegui import run, ui
 from scipy import stats
 
 from . import theme
+from .dropzone import drop_target
 from .state import REPO
 from .widgets import FilePicker, rel
 
@@ -62,6 +63,12 @@ def read_values(files: tuple) -> dict:
                 prev = out.get(label, (fam, np.empty(0)))[1]
                 out[label] = (fam, np.concatenate([prev, cols[j]]))
     return out
+
+
+# Correlation colour scale: matplotlib "coolwarm" (-1 blue, +1 red) with 0 set to pure white.
+CORR_SCALE = [[0.0, '#3b4cc0'], [0.1, '#5977e3'], [0.2, '#7b9ff9'], [0.3, '#9ebeff'], [0.4, '#c0d4f5'],
+              [0.5, '#ffffff'], [0.6, '#f2cbb7'], [0.7, '#f7ac8e'], [0.8, '#ee8468'], [0.9, '#d65244'],
+              [1.0, '#b40426']]
 
 
 def _short(path: str) -> str:
@@ -135,11 +142,13 @@ class FitTab:
     # ------------------------------------------------------------------ left
     def left(self):
         f = self.f
-        with ui.column().classes('panel w-full gap-2'):
+        with ui.column().classes('panel w-full gap-2') as panel:
             ui.label('Osprey fit results').classes('label-caps')
             self.sources()
             ui.button('+ Add fitting_parameters.mat or folder', on_click=self.add_source) \
                 .props('outline dense').classes('w-full').style('border-style: dashed')
+            ui.label('…or drop files / folders here').classes('muted').style('font-size: 11px; margin-top: -4px')
+            drop_target(panel, 'fits', self.add_dropped)
             with ui.row().classes('w-full items-center justify-between no-wrap q-mt-sm'):
                 ui.label('Fit regions').classes('muted')
                 ui.toggle(['Each', 'Pooled', 'Each + pooled'], value=f['mode'],
@@ -228,13 +237,25 @@ class FitTab:
         start = self.f['sources'][-1]['path'] if self.f['sources'] else Path.home()
         p = await FilePicker(start, suffixes={'.mat'}, allow_folder=True,
                              title='fitting_parameters.mat, or a folder searched recursively')
-        if not p:
-            return
+        if p:
+            self.add_path(p)
+
+    def add_dropped(self, paths):
+        for p in paths:
+            p = Path(p)
+            tag = p.name if p.is_dir() else p.stem
+            if tag == 'fitting_parameters':    # a lone file: its folder is only the upload batch
+                tag = f"region{len(self.f['sources']) + 1}"
+            self.add_path(str(p), tag=tag)
+
+    def add_path(self, p, tag=None):
         files = expand_source(p)
         if not files:
-            ui.notify('No fitting_parameters.mat found there.', type='warning')
+            ui.notify(f'No fitting_parameters.mat found in {Path(p).name}.', type='warning')
             return
-        tag = re.sub(r'[-_ ]?processed$', '', Path(p).name if Path(p).is_dir() else Path(p).parent.name) or 'region'
+        if tag is None or tag == 'fitting_parameters':
+            tag = Path(p).name if Path(p).is_dir() else Path(p).parent.name
+        tag = re.sub(r'[-_ ]?processed$', '', tag) or 'region'
         tag = re.sub(r'\W+', '_', tag)[:12]
         self.f['sources'].append({'tag': tag, 'path': p})
         self.f['selected'] = None
@@ -499,7 +520,7 @@ class FitTab:
         if res['corr'] is not None:
             with ui.row().classes('w-full items-baseline justify-between q-mt-sm'):
                 ui.label(f"Correlation · {f['view_tag']}").classes('font-semibold')
-                ui.label(f"{len(res['labels'])} × {len(res['labels'])} · −1 red · +1 blue").classes('muted').style('font-size: 11px')
+                ui.label(f"{len(res['labels'])} × {len(res['labels'])} · −1 blue · +1 red").classes('muted').style('font-size: 11px')
             ui.plotly(self.corr_figure(res)).classes('w-full').style('height: 380px')
         with ui.row().classes('w-full gap-2'):
             ui.button('Use as copula in Design', icon='east', on_click=lambda: self.use(res)).props('outline dense')
@@ -563,7 +584,7 @@ class FitTab:
         lab = res['labels']
         lay = theme.plot_layout(self.s.dark, self.s.accent, height=380, margin=dict(l=10, r=10, t=10, b=10),
                                 xaxis=dict(showticklabels=False, showgrid=False), yaxis=dict(showticklabels=False, showgrid=False, autorange='reversed', scaleanchor='x'))
-        tr = dict(type='heatmap', z=np.round(res['corr'], 3).tolist(), x=lab, y=lab, zmin=-1, zmax=1, colorscale='RdBu', reversescale=True,
+        tr = dict(type='heatmap', z=np.round(res['corr'], 3).tolist(), x=lab, y=lab, zmin=-1, zmax=1, zmid=0, colorscale=CORR_SCALE,
                   colorbar=dict(thickness=10, len=0.9), hovertemplate='%{y} × %{x}<br>r = %{z}<extra></extra>')
         return {'data': [tr], 'layout': lay, 'config': {'displaylogo': False, 'responsive': True}}
 

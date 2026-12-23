@@ -939,8 +939,9 @@ class PhysicsModel(nn.Module):
         lin_snr = param.clone()
         if not isinstance(transients, type(None)): 
             # Scale the mean SNR accourding to the number of transients
+            # active transients per sample, shaped like param ([bS, 1, ...])
             s = torch.zeros_like(param) + int(transients.shape[-1]) - \
-                    zeros.unsqueeze(-1).unsqueeze(-1)
+                    zeros.reshape(zeros.shape[0], *([1] * (param.ndim - 1)))
             lin_snr /= s**0.5
             for _ in range(fid.ndim-transients.ndim): 
                 transients = transients.unsqueeze(-1)
@@ -1637,12 +1638,13 @@ class PhysicsModel(nn.Module):
             #                                transients=params[:,self.index['coil_snr']],
             # #                                uncorrelated=True)
             # # # Need to revisit this next line. Currently replaced with the one below.
-            fidSum = torch.stack((fidSum[...,0,:,:].clone().unsqueeze(-3) + noise_vec, fidSum + noise_vec), dim=d)
+            # [noisy, noise-free] along d. (Previously slot 0 was fidSum[...,0,:,:] + noise, which for a
+            # single transient picked batch item 0, so every entry got sample 0's signal.)
+            fidSum = torch.stack((fidSum + noise_vec, fidSum), dim=d)
             # # fidSum = torch.stack((fidSum[...,0,:,:].clone().unsqueeze(-3) + noise_vec, fidSum + noise_vec), dim=d)
             # fidSum = fidSum + noise_vec
             # fidSum = torch.stack((fidSum[...,0,:,:].clone().unsqueeze(-3) + noise_vec, fidSum), dim=d)
-            spectral_fit = torch.stack((spectral_fit[...,0,:,:].clone().unsqueeze(-3) + noise_vec, 
-                                        spectral_fit), dim=d)
+            spectral_fit = torch.stack((spectral_fit + noise_vec, spectral_fit), dim=d)
             # Keep both noisey transients and clean transients
             # output.shape: [bS, ON\OFF, [noisy/clean/clean_filt], transients, channels, length]
             #                    transients, channels, length]

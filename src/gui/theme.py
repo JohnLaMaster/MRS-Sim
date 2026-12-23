@@ -7,7 +7,7 @@ PALETTES = {
                  plot='#0B0E13', grid='#1C232C', on_accent='#071412'),
     'light': dict(bg='#F3F5F8', panel='#FFFFFF', raised='#EEF1F5', border='#D9DEE5',
                   text='#131820', muted='#58616E', violet='#6B4CD6', amber='#EE8E3A',
-                  plot='#FAFBFC', grid='#E8ECF1', on_accent='#FFFFFF'),
+                  plot='#FFFFFF', grid='#E8ECF1', on_accent='#FFFFFF'),
 }
 ACCENTS = {  # name -> (dark theme, light theme)
     'Logo blue': ('#4C9AF0', '#015498'),
@@ -63,6 +63,8 @@ body {{ background: var(--bg); color: var(--text); font-family: Inter, system-ui
 .q-btn {{ text-transform: none; font-weight: 600; }}
 .q-btn.btn-run {{ background: var(--amber) !important; color: #1A1206 !important; }}
 .badge-planned {{ font-size: 10px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; padding: 2px 7px; border-radius: 5px; background: var(--raised); color: var(--violet); }}
+/* units (prefix/suffix) centred on the number instead of sitting on the baseline */
+.q-field__prefix, .q-field__suffix {{ align-self: center; padding-top: 0; padding-bottom: 0; line-height: 1; font-size: 13px; color: var(--muted); }}
 .src-toggle {{ border: 1px solid var(--border); border-radius: 7px; overflow: hidden; }}
 .src-toggle .q-btn {{ font-size: 11.5px; font-weight: 500; padding: 0 9px; min-height: 26px; color: var(--muted); }}
 .src-toggle .q-btn.bg-primary {{ color: var(--on-accent) !important; }}
