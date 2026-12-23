@@ -65,10 +65,10 @@ def read_values(files: tuple) -> dict:
     return out
 
 
-# Correlation colour scale: matplotlib "coolwarm" (-1 blue, +1 red) with 0 set to pure white.
-CORR_SCALE = [[0.0, '#3b4cc0'], [0.1, '#5977e3'], [0.2, '#7b9ff9'], [0.3, '#9ebeff'], [0.4, '#c0d4f5'],
-              [0.5, '#ffffff'], [0.6, '#f2cbb7'], [0.7, '#f7ac8e'], [0.8, '#ee8468'], [0.9, '#d65244'],
-              [1.0, '#b40426']]
+# Correlation colour scale: reversed matplotlib "coolwarm" (-1 red, +1 blue) with 0 set to pure white.
+CORR_SCALE = [[0.0, '#b40426'], [0.1, '#d65244'], [0.2, '#ee8468'], [0.3, '#f7ac8e'], [0.4, '#f2cbb7'],
+              [0.5, '#ffffff'], [0.6, '#c0d4f5'], [0.7, '#9ebeff'], [0.8, '#7b9ff9'], [0.9, '#5977e3'],
+              [1.0, '#3b4cc0']]
 
 
 def _short(path: str) -> str:
@@ -520,7 +520,7 @@ class FitTab:
         if res['corr'] is not None:
             with ui.row().classes('w-full items-baseline justify-between q-mt-sm'):
                 ui.label(f"Correlation · {f['view_tag']}").classes('font-semibold')
-                ui.label(f"{len(res['labels'])} × {len(res['labels'])} · −1 blue · +1 red").classes('muted').style('font-size: 11px')
+                ui.label(f"{len(res['labels'])} × {len(res['labels'])} · −1 red · +1 blue").classes('muted').style('font-size: 11px')
             ui.plotly(self.corr_figure(res)).classes('w-full').style('height: 380px')
         with ui.row().classes('w-full gap-2'):
             ui.button('Use as copula in Design', icon='east', on_click=lambda: self.use(res)).props('outline dense')
