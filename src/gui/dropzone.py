@@ -21,7 +21,7 @@ from .state import BASIS_DIR, REPO
 
 UPLOAD_ROOT = REPO / 'dataset' / 'uploads'
 KINDS = {  # kind -> (pattern for dropped files, pattern for files inside dropped folders or '' to ignore folders)
-    'fits': (r'\.mat$', r'^fitting_parameters\.mat$'),
+    'fits': (r'\.mat$', r'(fitting_parameters|desc-fitparams.*)\.mat$'),
     'basis': (r'\.mat$', ''),
 }
 

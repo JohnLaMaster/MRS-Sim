@@ -457,7 +457,8 @@ if __name__=='__main__':
     elif os.path.isdir(args.paramPath):
         print('paramPath is folder')
         # args.paramPath = sorted(glob.glob(os.path.join(args.paramPath, '*fitting_parameters*.mat')))
-        args.paramPath = [str(f) for f in sorted(Path(args.paramPath).rglob('fitting_parameters.mat'))]
+        args.paramPath = sorted({str(f) for pat in ('*fitting_parameters.mat', '*desc-fitparams*.mat')
+                                 for f in Path(args.paramPath).rglob(pat)})
         assert len(args.paramPath) > 0, f"No '*fitting_parameters*.mat' files found in: {args.paramPath}"
 
     # Specifying a list of files

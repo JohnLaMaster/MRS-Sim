@@ -41,7 +41,7 @@ SAVED_RE = re.compile(r'Saved fitting parameter distributions at')
 def expand_source(path: str) -> list:
     p = Path(path).expanduser()
     if p.is_dir():
-        return [str(f) for f in sorted(p.rglob('fitting_parameters.mat'))]
+        return sorted({str(f) for pat in ('*fitting_parameters.mat', '*desc-fitparams*.mat') for f in p.rglob(pat)})
     return [str(p)] if p.is_file() else []
 
 
@@ -265,7 +265,7 @@ class FitTab:
         for p in paths:
             p = Path(p)
             tag = p.name if p.is_dir() else p.stem
-            if tag == 'fitting_parameters':    # a lone file: its folder is only the upload batch
+            if re.search(r'fitting_parameters$|desc-fitparams', tag):    # a lone file: its folder is only the upload batch
                 tag = f"region{len(self.f['sources']) + 1}"
             self.add_path(str(p), tag=tag)
 
@@ -274,7 +274,7 @@ class FitTab:
         if not files:
             ui.notify(f'No fitting_parameters.mat found in {Path(p).name}.', type='warning')
             return
-        if tag is None or tag == 'fitting_parameters':
+        if tag is None or re.search(r'fitting_parameters$|desc-fitparams', tag):
             tag = Path(p).name if Path(p).is_dir() else Path(p).parent.name
         tag = re.sub(r'[-_ ]?processed$', '', tag) or 'region'
         tag = re.sub(r'\W+', '_', tag)[:12]
