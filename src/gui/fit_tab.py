@@ -23,10 +23,9 @@ from . import theme
 from .dropzone import drop_target
 from .state import REPO
 from .widgets import FilePicker, rel
-from ..osprey_units import convert as osprey_to_mrssim, convert_spec, in_mrssim_units, is_line_shift
+from ..fitparams import mrssim_columns, read as read_fitparams
+from ..osprey_units import convert_spec, in_mrssim_units, is_line_shift
 
-# Mirrors findParamDist.TAGS: only these variables are read from fitting_parameters.mat
-TAGS = ('ampl', 'lorentzLB', 'gaussLB', 'freqShift', 'SNR', 'ph0', 'ph1')
 GROUPS = [('ampl', 'Amplitudes'), ('lorentzLB', 'Lorentzian LB'), ('freqShift', 'Line shifts'),
           ('other', 'Global')]
 DEFAULT_OFF = {'residual_water_ampl'}     # excluded in the COWS fits
@@ -46,23 +45,19 @@ def expand_source(path: str) -> list:
 
 
 @lru_cache(maxsize=16)
-def read_values(files: tuple) -> dict:
-    """{label: (family, values[n_subjects])} in findParamDist's order and naming."""
-    out, names = {}, None
-    for i, f in enumerate(files):
-        d = sio.loadmat(f, simplify_cells=True)
-        if names is None:
-            names = list(np.atleast_1d(d.get('header', {}).get('names', [])))
-        for k, v in d.items():
-            if k.startswith('__') or k == 'header' or not any(t in k for t in TAGS):
-                continue
-            v = osprey_to_mrssim(k, np.atleast_1d(np.asarray(v, dtype=float)))   # as findParamDist fits them
-            cols = v.reshape(v.shape[0], -1) if v.ndim > 1 else v[:, None]   # [num_params, n_subjects]
-            for j in range(cols.shape[0]):
+def read_values(files: tuple, spectrum: str | None = None) -> dict:
+    """{label: (family, values[n_samples])} in findParamDist's order and naming. Reads mrs-fitparams
+    files and Osprey's older exports alike (both converted to MRS-Sim units by fitparams)."""
+    out = {}
+    for f in files:
+        fp = read_fitparams(f)
+        names = fp.basis_names
+        for k, v in mrssim_columns(fp, spectrum).items():   # v: [n_voxels, n_items]
+            for j in range(v.shape[1]):
                 fam = k if k in ('ampl', 'lorentzLB', 'freqShift') else 'other'
-                label = f'{names[j] if j < len(names) else f"met_{j}"}_{k}' if cols.shape[0] > 1 else k
+                label = f'{names[j] if j < len(names) else f"met_{j}"}_{k}' if v.shape[1] > 1 else k
                 prev = out.get(label, (fam, np.empty(0)))[1]
-                out[label] = (fam, np.concatenate([prev, cols[j]]))
+                out[label] = (fam, np.concatenate([prev, v[:, j]]))
     return out
 
 

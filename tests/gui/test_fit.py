@@ -26,7 +26,7 @@ async def test_fit(user: User, tmp_path):
                     {'tag': 'PAR', 'path': str(OSPREY / 'PAR-processed')}]
     f.update(outdir=OUT, bootstrap=False, timeout=5, selected=['NAA_ampl', 'Cr_ampl', 'ph0', 'Cr_SNR', 'NAA_freqShift'], results={})
     await user.open('/?tab=fit')
-    await user.should_see('5 of 96')
+    await user.should_see('5 of 95')   # 30 ampl + 30 lorentzLB + 30 freqShift + 5 globals (residual_water_ampl is QM, not read)
     user.find(marker='fit-start').click()
     await asyncio.sleep(2)
     for _ in range(400):

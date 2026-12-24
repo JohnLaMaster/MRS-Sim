@@ -24,7 +24,8 @@ from types import GeneratorType
 from typing import Tuple, Optional
 
 from aux.aux import calculate_copula_R
-from osprey_units import convert as osprey_to_mrssim, write_units
+from osprey_units import write_units
+from fitparams import read as read_fitparams, mrssim_columns
 
 sys.path.append('../')
 
@@ -35,7 +36,6 @@ NONNEGATIVE_DIST = [
     "halfcauchy", "halflogistic", "halfnorm", "halfgennorm", #"beta"
 ]
 
-TAGS = ['ampl','lorentzLB','gaussLB','freqShift','SNR','ph0','ph1']
 
 _POOL = None   # process pool for the bootstrap repetitions (created on first use, reused for every variable)
 
@@ -64,15 +64,17 @@ def _pool(workers):
     if _POOL is None:
         from concurrent.futures import ProcessPoolExecutor
         _POOL = ProcessPoolExecutor(max_workers=workers, initializer=_quiet_fitter)
+        import atexit
+        atexit.register(_POOL.shutdown)   # avoids a traceback from the pool's weakref at interpreter exit
     return _POOL
 
 
-def loadParams(parameters_path: Optional[str | list | None], ) -> Tuple:
+def loadParams(parameters_path: Optional[str | list | None], spectrum: Optional[str] = None) -> Tuple:
     '''
-    Load the osp_esportParams mat file. 
+    Load mrs-fitparams files (or Osprey's older osp_exportParams files); spectrum picks one fitted
+    spectrum (metab, diff1, ...; default metab or the first). 
     If multiple paths are specified, concatenate the data along
     the batch size, dim=0, yielding shape [batchSize, num_params].
-    Expects each file's arrays to be stored column-wise: [num_params, n_subjects].
     '''
     if isinstance(parameters_path, str):
         paths = parameters_path.split(',')
@@ -82,57 +84,20 @@ def loadParams(parameters_path: Optional[str | list | None], ) -> Tuple:
     params = None
 
     for i, path in enumerate(paths):
-        with open(path, 'rb') as file:
-            temp = ioloadmat(file, struct_as_record=True, simplify_cells=True)
-        for key in ['__globals__', '__header__', '__version__', 'ECC', 'J', 'beta_j', 'lineShape', 'seq']:
-            temp.pop(key, None)
-            
-        if i==0:
-            names = temp['header']['names']
-        temp.pop('header', None)
-        
-        # print(f'temp.keys(): {temp.keys()}')
-        
-        # Only fit the targeted variables
-        # Helps with the simulation part because entries don't need to be deleted manually
-        # keys = list(temp.keys())
-        # for k in keys:
-        #     keep = False
-        #     for tag in TAGS:
-        #         print(f'k: {k}, tag: {tag}')
-        #         if tag in k:
-        #             keep = True
-        #             break  # stop checking tags
-        #         if not tag in k:
-        #             temp.pop(k, None)
-        for k in list(temp.keys()):
-            if not any(tag in k for tag in TAGS):
-                # print(f'Popping key {k} from the loaded parameters.')
-                temp.pop(k, None)
-
-        # print('temp: ',temp)
-
-        # Validate column-wise storage and transpose to [n_subjects, num_params]
-        for k, v in temp.items():
-            # assert v.ndim == 2, (
-            #     f"Expected 2D array for key '{k}' in {path}, got shape {v.shape}. "
-            #     f"Data must be stored column-wise: [num_params, n_subjects]."
-            # )
-            # print('key: ', k)
-            if isinstance(v, float): v = np.array([v])
-            if v.ndim==1: v = np.expand_dims(v, axis=1)
-            v = osprey_to_mrssim(k, np.asarray(v, dtype=float))   # per-metabolite freqShift: rad/s -> Hz
-            temp[k] = v.T  # [num_params, n_subjects] -> [n_subjects, num_params]
-            # temp[k] = np.concatenate([temp[k], v.T], axis=0)  # [num_params, n_subjects] -> [n_subjects, num_params]
-
+        # mrs-fitparams files and Osprey's older exports both arrive here in MRS-Sim units,
+        # as {variable: [n_voxels, n_items]} (see fitparams.mrssim_columns)
+        fp = read_fitparams(path)
+        temp = mrssim_columns(fp, spectrum)
+        if i == 0:
+            names = np.array(fp.basis_names)
 
         if params is None:
             params = copy.copy(temp)
         else:
             for k, v in temp.items():
-                assert params[k].shape[1] == v.shape[1], (
-                    f"Mismatch in num_params for key '{k}': "
-                    f"{params[k].shape[1]} vs {v.shape[1]}."
+                assert k in params and params[k].shape[1] == v.shape[1], (
+                    f"{path}: variable '{k}' has {v.shape[1]} values, the first file "
+                    f"{params[k].shape[1] if k in params else 'none'}."
                 )
                 params[k] = np.concatenate([params[k], v], axis=0)
 
@@ -262,7 +227,7 @@ def findDistribution(v: np.ndarray,
 
 def main(args):
     # Load the parameters to find their distributions
-    params, sample_size, names = loadParams(args.paramPath)
+    params, sample_size, names = loadParams(args.paramPath, args.spectrum)
     set_distributions = args.distributions
 
     args.nx = 1 if args.n == -1 else args.nx
@@ -417,6 +382,7 @@ def main(args):
 if __name__=='__main__':
     parser = argparse.ArgumentParser()
     parser.add_argument('--paramPath', type=str, help='Path to .mat file exported after Osprey fitting')
+    parser.add_argument('--spectrum', type=str, default=None, help='Fitted spectrum to use from mrs-fitparams files (metab, A, diff1, sum, ...). Default: metab, else the first.')
     parser.add_argument('--savedir', type=str, help='Should be a directory path')
     parser.add_argument('--selectionMetric', type=str, default='sumsquare_error', help='Options are: sumsquare_error, aic, bic, kl_div, ks_statistic, ks_pvalue')
     parser.add_argument('--Nbest', type=int, default=5, help='Sets the number of best performing fits to include in the results for each variable.')
@@ -479,7 +445,7 @@ if __name__=='__main__':
         
     # Limit analysis to specific variables
     if not args.paramKeys:
-        args.paramKeys = 'ampl,ph0,ph1,gaussLB,lorentzLB,freqShift,Cr_SNR,residual_water_ampl,global_freqShift'
+        args.paramKeys = 'ampl,ph0,ph1,gaussLB,gaussLB_MM,lorentzLB,freqShift,Cr_SNR,global_freqShift'
         # args.paramKeys = 'ampl,ph0,ph1,gaussLB,lorentzLB,freqShift,Res,refShift,refFWHM,Cr_SNR,Cr_FWHM,residual_water_ampl,global_freqShift,relResA'
         # args.paramKeys = 'gaussLB'#,lorentzLB,freqShift,Res,refShift,refFWHM,Cr_SNR,Cr_FWHM,global_freqShift,relResA'
     args.paramKeys = [k for k in args.paramKeys.split(',')]

@@ -5,6 +5,16 @@ A proposal for one file format for spectral-fitting results, written by Osprey
 from `OCC-processed/sub-01/ses-01/mrs/osprey_params/fitting_parameters.mat`,
 converted where the units differ. This is a draft for discussion, not a spec.
 
+Reference implementation in Python: [src/fitparams.py](../src/fitparams.py)
+(read, write, validate, and conversion of Osprey's older exports; tests in
+[tests/test_fitparams.py](../tests/test_fitparams.py)).
+
+```
+python -m src.fitparams info     FILE.mat
+python -m src.fitparams validate FILE.mat ...
+python -m src.fitparams convert  fitting_parameters.mat sub-01_desc-fitparams.mat
+```
+
 ## 1. One file, header inside
 
 NIfTI-MRS keeps its JSON header *inside* the `.nii` file, as a header extension.
