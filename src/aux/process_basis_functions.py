@@ -29,7 +29,7 @@ gamma_nucleus = {
     '17O'   : -5.7720e6,
     '19F'   : 40.076e6,
     '23Na'  : 11.2619e6,
-    '31P'   : 17.253e6,
+    '31P'   : 17.235e6,
     '129Xe' : -7.4521e6,
 }
 
@@ -650,6 +650,7 @@ def build_header_fields(header, header_info: dict, config: dict,
     header['pulse_sequence']     = config['pulse_sequence']
     header['vendor']             = config['vendor']
     header['basis_set_software'] = config['sim_software'] if config.get('sim_software') else 'unspecified'
+    header['nucleus']            = config.get('nucleus', '1H')
     header['ppm']                = ppm
     
     return header
@@ -1483,6 +1484,8 @@ if __name__ == '__main__':
     parser.add_argument('--pulse_sequence', type=str, default='unspecified_sequence')
     parser.add_argument('--vendor', type=str, default='unspecified_vendor')
     parser.add_argument('--centerFreq', type=float, default=3.65)
+    parser.add_argument('--nucleus', type=str, default='1H', choices=list(gamma_nucleus),
+                        help='Nucleus of the basis set, stored in its header.')
     parser.add_argument('--sim_software', type=str, default='MARSS')
     parser.add_argument('--TE', type=float, default=30)
     parser.add_argument('--B0', type=float, default=3)

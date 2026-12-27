@@ -118,7 +118,7 @@ class Mat2NIfTI_MRS():
 
     def set_metadata(self, path: str, header):
         spectrometer_frequency_hz = header['carrier_frequency']
-        nucleus_str = '1H'
+        nucleus_str = str(header.get('nucleus') or '1H')    # basis sets without the field are 1H
 
         echo_time_s = header['TE'] / 1000
         repetition_time_s = 'NA'
