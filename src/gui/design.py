@@ -160,7 +160,7 @@ class DesignTab:
         self.expanded = {'ampl': False, 'lorentzLB': False, 'freqShift': False}
         self.preview_data = None
         self.sm_labels = True    # underbrace labels in the signal model (as in the paper)
-        self.sm_compact = False  # Eq. 1a-1c nested into one equation
+        self.sm_compact = True   # Eq. 1a-1c nested into one equation (the switch splits them)
 
     # ------------------------------------------------------------------ layout
     def build(self):
@@ -875,43 +875,54 @@ class DesignTab:
 
     # ------------------------------------------------------------------ metabolite ties
     @ui.refreshable_method
-    def ties_block(self):
-        """Combined metabolites: Glx = Glu + Gln, NAA + NAAG, ... sampled together (see src/ties.py)."""
+    def ties_block(self, fit_mets=None):
+        """Combined metabolites: Glx = Glu + Gln, NAA + NAAG, ... sampled together (see src/ties.py).
+        fit_mets (a function giving the metabolites of the fit results): the Fit Distributions copy of the same
+        list, which ties the members before fitting; there the totals and fractions are fitted, so it has no
+        sampling distributions. Both copies refresh together."""
         c = self.s.cfg
+        fit = fit_mets is not None
+        mk = 'fit-' if fit else ''   # markers of the two copies
         ties = c['sampling'].setdefault('ties', [])
-        mets = c.get('metabolites', [])
+        mets = (fit_mets() or c.get('metabolites', [])) if fit else c.get('metabolites', [])
         low = {m.lower(): m for m in mets}
-        cop_ties = engine.copula_ties(c['sampling'].get('copula'))
-        if not (ties or cop_ties or len(mets) > 1):
+        cop_ties = [] if fit else engine.copula_ties(c['sampling'].get('copula'))
+        if not fit and not (ties or cop_ties or len(mets) > 1):
             return
-        with ui.column().classes('raised w-full gap-2').style('padding: 14px'):
+        box = ui.column().classes('panel w-full gap-2') if fit else \
+            ui.column().classes('raised w-full gap-2').style('padding: 14px')
+        with box:
             with ui.row().classes('w-full items-center justify-between'):
-                ui.label('Combined metabolites').classes('font-semibold')
-                with ui.button('+ Add', icon='link').props('flat dense no-caps').mark('tie-add'):
+                ui.label('Combined metabolites').classes('label-caps' if fit else 'font-semibold')
+                with ui.button('+ Add', icon='link').props('flat dense no-caps').mark(f'{mk}tie-add'):
                     with ui.menu():
                         taken = {t.get('name') for t in ties}
                         for name, members in tie_mod.PRESETS.items():
                             have = [low.get(m.lower()) for m in members]
                             if all(have) and name not in taken:
                                 ui.menu_item(f'{name} ({" + ".join(have)})',
-                                             on_click=lambda n=name, h=have: self.add_tie(n, h)).mark(f'tie-preset-{name}')
+                                             on_click=lambda n=name, h=have: self.add_tie(n, h)).mark(f'{mk}tie-preset-{name}')
                         ui.menu_item('Custom…', on_click=lambda: self.add_tie(None, mets[:2]))
             if cop_ties:
                 ui.label('Tied before the copula was fitted: ' + ', '.join(
                     f"{t.get('name')} ({' + '.join(t['members'])}, {tie_mod.mode_of(t)})" for t in cop_ties)
                     + '. The copula samples their totals and fractions; a tie below with the same name is ignored.') \
                     .classes('muted').style('font-size: 11px')
-            if not ties:
+            if fit:
+                ui.label('The same list as on the Design tab. The members\' amplitudes are replaced by the total '
+                         'and fractions (or the ratios to the first member), which are fitted and correlated '
+                         'instead.' + ('' if ties else ' None yet.')).classes('muted').style('font-size: 11px')
+            elif not ties:
                 ui.label('None. Tied metabolites are sampled together: by default a total (e.g. Glx) that is split '
                          'between the members; or as a ratio to the first member.').classes('muted').style('font-size: 11px')
             for i, t in enumerate(ties):
-                self.tie_row(i, t, mets)
+                self.tie_row(i, t, mets, fit)
 
-    def tie_row(self, i, t, mets):
+    def tie_row(self, i, t, mets, fit=False):
         captioned = self._captioned
         mode = tie_mod.mode_of(t)
         with ui.column().classes('w-full gap-2').style('border-top: 1px solid var(--border); padding-top: 8px') \
-                .mark(f'tie-{i}'):
+                .mark(f'fit-tie-{i}' if fit else f'tie-{i}'):
             with ui.row().classes('w-full items-end gap-4'):
                 with captioned('Name'):
                     ui.input(value=t.get('name', ''), on_change=lambda e: t.__setitem__('name', e.value)) \
@@ -920,7 +931,7 @@ class DesignTab:
                     ui.select(mets, value=list(t['members']), multiple=True,
                               on_change=lambda e: self.set_tie_members(t, e.value)) \
                         .props('dense outlined options-dense').style('width: 200px')
-                with captioned('Sampled as'):
+                with captioned('Fitted as' if fit else 'Sampled as'):
                     ui.toggle({'split': 'Total & split', 'ratio': 'Ratio'}, value=mode,
                               on_change=lambda e: self.set_tie_mode(t, e.value)) \
                         .props('dense no-caps unelevated toggle-color=primary').classes('src-toggle')
@@ -930,6 +941,8 @@ class DesignTab:
                           on_change=lambda e: self.set_tie_flag(t, 'tie_freqShift', e.value)).props('dense').style('padding-bottom: 6px')
                 ui.space()
                 ui.button(icon='close', on_click=lambda: self.remove_tie(i)).props('flat dense round size=sm')
+            if fit:   # fitted, not sampled: no distributions to set
+                return
             lead, followers = t['members'][0], t['members'][1:]
             with ui.row().classes('w-full items-start gap-6'):
                 if mode == 'split':

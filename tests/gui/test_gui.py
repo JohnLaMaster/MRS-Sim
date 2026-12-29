@@ -209,8 +209,10 @@ async def test_signal_model_compact(user: User):
     s.cfg.update(num_coils=4)
     gui_app.register()
     await user.open('/?tab=design')
+    html = user.find(marker='signal-model').elements.pop().content
+    assert '(1)' in html and '(1a)' not in html     # compact by default
     for el in user.find(marker='sm-compact').elements:
-        el.value = True
+        el.value = False
     await asyncio.sleep(0.2)
     html = user.find(marker='signal-model').elements.pop().content
-    assert '(1)' in html and '(1a)' not in html
+    assert '(1a)' in html and '(1b)' in html

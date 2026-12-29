@@ -44,3 +44,23 @@ async def test_fit(user: User, tmp_path):
     print('copula ->', st.cfg['sampling']['copula'], len(st.copula))
     for t in ('OCC', 'PAR', 'ALL'):
         print(t, sorted(p.name for p in Path(OUT, t).iterdir() if not p.suffix in ('.png', '.eps')))
+
+
+async def test_fit_ties_box(user: User):
+    """The tie switch shows the Design tab's Combined metabolites under the variables; both copies edit the same
+    list."""
+    s = gui_app.STATE
+    s.load(REPO / 'src' / 'config' / 'cows_withMM_ALL.json')
+    s.cfg['sampling']['ties'] = []
+    gui_app.register()
+    await user.open('/?tab=fit')
+    fit = s.fit
+    for el in user.find(marker='fit-ties').elements:
+        el.value = True
+    await asyncio.sleep(0.2)
+    assert fit['ties']
+    user.find(marker='fit-tie-preset-Glx').click()
+    await asyncio.sleep(0.2)
+    t = s.cfg['sampling']['ties'][0]
+    assert t['name'] == 'Glx' and t['members'] == ['Glu', 'Gln']
+    assert len(user.find(marker='fit-tie-0').elements) == 1 and len(user.find(marker='tie-0').elements) == 1

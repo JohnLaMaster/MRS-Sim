@@ -32,7 +32,7 @@ def index(tab: str = 'design'):
     design = DesignTab(s, status)
     runner = RunTab(s, status)
     series = SeriesTab(s, status)
-    fit = FitTab(s, status, on_use=lambda: design.refresh())
+    fit = FitTab(s, status, on_use=lambda: design.refresh(), design=design)
     database = DatabaseTab(s, status, on_send=lambda: (design.refresh(), runner.sync()))
 
     def set_dark(v):

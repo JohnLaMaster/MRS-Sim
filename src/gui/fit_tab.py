@@ -113,8 +113,8 @@ def refit(name: str, data: np.ndarray) -> dict:
 
 # ---------------------------------------------------------------------------- tab
 class FitTab:
-    def __init__(self, state, status, on_use=None):
-        self.s, self.status, self.on_use = state, status, on_use
+    def __init__(self, state, status, on_use=None, design=None):
+        self.s, self.status, self.on_use, self.design = state, status, on_use, design
         f = state.fit = getattr(state, 'fit', None) or {
             'sources': [], 'mode': 'Each + pooled', 'outdir': str(REPO / 'dataset' / 'fits'),
             'candidates': 'common', 'custom': 'norm,lognorm,gamma,truncnorm', 'metric': 'sumsquare_error',
@@ -139,6 +139,9 @@ class FitTab:
                 self.progress()
                 with ui.column().classes('panel w-full gap-3'):
                     self.variables()
+                if self.design is not None:   # the Design tab's Combined metabolites, while the tie switch is on
+                    with ui.column().classes('w-full gap-3').bind_visibility_from(self.f, 'ties'):
+                        self.design.ties_block(fit_mets=self.fit_mets)
             with ui.column().classes('col-scroll gap-3').style('width: 440px; flex: none'):
                 with ui.column().classes('panel w-full gap-3'):
                     self.result()
@@ -230,23 +233,18 @@ class FitTab:
                 ui.switch(value=f['corr'], on_change=lambda e: f.__setitem__('corr', e.value)).props('dense')
             with line('Ties'):
                 ui.label('Tie metabolites before fitting')
-                ui.switch(value=f.setdefault('ties', False), on_change=lambda e: (f.__setitem__('ties', e.value),
-                          self.ties_note.refresh())).props('dense').mark('fit-ties') \
-                    .tooltip('Uses the Combined metabolites of the Design tab: their totals and fractions (or '
-                             'ratios) are fitted and correlated instead of the members. ties.json is saved with '
-                             'the fits, and simulations from this copula rebuild the members from it.')
-            self.ties_note()
+                ui.switch(value=f.setdefault('ties', False), on_change=lambda e: f.__setitem__('ties', e.value)) \
+                    .props('dense').mark('fit-ties') \
+                    .tooltip('Combined metabolites (set below the variables; the same list as on the Design tab): '
+                             'their totals and fractions (or ratios) are fitted and correlated instead of the '
+                             'members. ties.json is saved with the fits, and simulations from this copula rebuild '
+                             'the members from it.')
             ui.label('Amplitudes, linewidths and SNR are always fitted with non-negative candidates.') \
                 .classes('muted').style('font-size: 11px')
 
-    @ui.refreshable_method
-    def ties_note(self):
-        if not self.f.get('ties'):
-            return
-        ties = self.design_ties()
-        text = ', '.join(f"{t.get('name')} = {' + '.join(t['members'])} ({t.get('mode') or 'split'})" for t in ties) \
-            if ties else 'none yet: add them under Combined metabolites on the Design tab'
-        ui.label(f'Ties: {text}').classes('muted').style('font-size: 11px')
+    def fit_mets(self) -> list:
+        """Metabolites with an amplitude in the added fit results (the members a tie can have)."""
+        return [l[:-5] for l in self.available() if l.endswith('_ampl')]
 
     def progress(self):
         """Fit button, progress and log (top of the main column)."""
@@ -314,11 +312,17 @@ class FitTab:
         self.f['selected'] = None
         self.sources.refresh()
         self.variables.refresh()
+        self._refresh_ties()
+
+    def _refresh_ties(self):
+        if self.design is not None:   # the members on offer follow the fit results
+            self.design.ties_block.refresh()
 
     def remove_source(self, i):
         self.f['sources'].pop(i)
         self.sources.refresh()
         self.variables.refresh()
+        self._refresh_ties()
 
     async def pick_outdir(self):
         p = await FilePicker(self.f['outdir'] if Path(self.f['outdir']).exists() else REPO / 'dataset',
@@ -446,6 +450,10 @@ class FitTab:
         labels = [l for l in (self.f['selected'] or []) if l in self.available()]
         if not labels:
             ui.notify('Add fit results and select at least one variable.', type='warning')
+            return
+        if self.f.get('ties') and not self.design_ties():
+            ui.notify('"Tie metabolites before fitting" is on, but no metabolites are combined yet: add them under '
+                      'Combined metabolites, or switch it off.', type='warning', multi_line=True)
             return
         jobs = self.jobs()
         if not jobs:
