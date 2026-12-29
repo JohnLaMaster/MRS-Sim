@@ -48,46 +48,53 @@ class RunTab:
         with ui.column().classes('panel w-full gap-3'):
             ui.label('Job').classes('label-caps')
 
+            # two entries per row, captions above (as on the Design tab), so the column fits the window
+            def cap(label):
+                col = ui.column().classes('gap-1').style('flex: 1; min-width: 0')
+                with col:
+                    ui.label(label).classes('muted').style('font-size: 11px')
+                return col
+
             def num(label, key, minimum=1):
-                with ui.row().classes('w-full items-center justify-between no-wrap'):
-                    ui.label(label)
+                with cap(label):
                     ui.number(value=j[key], format='%.0f', min=minimum,
                               on_change=lambda e, key=key: j.__setitem__(key, int(e.value) if e.value else None)) \
-                        .props('dense outlined').style('width: 150px')
-            num('Spectra', 'totalEntries')
-            num('Step size', 'stepSize')
-            num('Spectra per file', 'batchSize')
-            with ui.row().classes('w-full items-center justify-between no-wrap'):
-                ui.label('Seed')
-                ui.number(value=j['seed'], placeholder='random', format='%.0f',
-                          on_change=lambda e: j.__setitem__('seed', int(e.value) if e.value is not None else None)) \
-                    .props('dense outlined clearable').style('width: 150px')
-            with ui.row().classes('w-full items-center justify-between no-wrap'):
-                ui.label('Device')
-                ui.select(self.devices, value=j['device'], on_change=lambda e: j.__setitem__('device', e.value)) \
-                    .props('dense outlined').style('width: 150px')
-            ui.label(f"Detected: {', '.join(self.devices)}").classes('muted').style('font-size: 11px')
+                        .props('dense outlined').classes('w-full')
+            with ui.row().classes('w-full gap-2 no-wrap'):
+                num('Spectra', 'totalEntries')
+                num('Step size', 'stepSize')
+            with ui.row().classes('w-full gap-2 no-wrap'):
+                num('Spectra per file', 'batchSize')
+                with cap('Seed'):
+                    ui.number(value=j['seed'], placeholder='random', format='%.0f',
+                              on_change=lambda e: j.__setitem__('seed', int(e.value) if e.value is not None else None)) \
+                        .props('dense outlined clearable').classes('w-full')
+            with ui.row().classes('w-full gap-2 no-wrap'):
+                with cap('Device'):
+                    ui.select(self.devices, value=j['device'], on_change=lambda e: j.__setitem__('device', e.value)) \
+                        .props('dense outlined').classes('w-full').tooltip(f"Detected: {', '.join(self.devices)}")
+                ui.element('div').style('flex: 1')
 
-            ui.label('Output folder').classes('muted q-mt-sm')
-            with ui.row().classes('w-full items-center no-wrap gap-1'):
+            with cap('Output folder').classes('w-full').style('flex: none'), ui.row().classes('w-full items-center no-wrap gap-1'):
                 self.savedir = ui.input(value=j['savedir'], on_change=lambda e: j.__setitem__('savedir', e.value)) \
                     .props('dense outlined').classes('mono').style('flex: 1')
                 ui.button(icon='folder_open', on_click=self.pick_dir).props('flat dense')
 
-            self.exports()
+            with ui.column().classes('w-full gap-1'):
+                self.exports()
             with ui.column().classes('w-full gap-1').style('border: 1px dashed var(--border); border-radius: 9px; padding: 12px'):
                 ui.checkbox('MRSsynMRS report (.xlsx + .pdf)', value=j['report'],
                             on_change=lambda e: (j.__setitem__('report', e.value), self.references.refresh())) \
                     .props('dense').mark('export-report')
-                ui.label('Minimum Reporting Standards for Synthetic Data in MRS, filled with the sections this '
-                         'simulation uses. Fill in the sequence and population fields on the Design tab.') \
-                    .classes('muted').style('font-size: 12px')
+                ui.label('Minimum Reporting Standards for Synthetic Data in MRS, filled in from this simulation; '
+                         'sequence and population fields are on the Design tab.') \
+                    .classes('muted').style('font-size: 11px')
                 with ui.row().classes('w-full items-center gap-2 no-wrap'):
                     self.report_btn = ui.button('Generate for a dataset…', icon='description', on_click=self.make_report) \
                         .props('outline dense').mark('report')
                 self.report_links = ui.row().classes('w-full gap-2')
 
-            with ui.row().classes('w-full gap-2 q-mt-md no-wrap'):
+            with ui.row().classes('w-full gap-2 q-mt-sm no-wrap'):
                 self.run_btn = ui.button('Run simulation', icon='play_arrow', on_click=self.start, color=None) \
                     .classes('btn-run').style('flex: 1; height: 42px').mark('run-start')
                 self.stop_btn = ui.button('Stop', icon='stop', on_click=self.stop).props('outline disable') \
@@ -98,7 +105,7 @@ class RunTab:
     def exports(self):
         """Every export option in one place; the same config switches as on the Design tab."""
         c = self.s.cfg
-        ui.label('Export').classes('muted q-mt-sm')
+        ui.label('Export').classes('muted').style('font-size: 11px')
         nifti = bool(c.get('NIfTIMRS'))
         if not nifti:
             c['save_mat'] = True   # the .mat can only be left out when NIfTI-MRS is written instead

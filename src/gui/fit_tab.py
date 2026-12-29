@@ -187,12 +187,18 @@ class FitTab:
                     .props('dense outlined').style('width: 170px')
             with line('Bootstrap'):
                 ui.switch('Bootstrap', value=f['bootstrap'], on_change=lambda e: f.__setitem__('bootstrap', e.value)).props('dense')
-                with ui.row().classes('items-center gap-1 no-wrap').bind_visibility_from(f, 'bootstrap'):
-                    ui.number(value=f['boot_n'], min=1, format='%.0f', on_change=lambda e: e.value and f.__setitem__('boot_n', int(e.value))) \
-                        .props('dense outlined').style('width: 74px').tooltip('sample size per draw')
-                    ui.label('×').classes('muted')
-                    ui.number(value=f['boot_reps'], min=1, format='%.0f', on_change=lambda e: e.value and f.__setitem__('boot_reps', int(e.value))) \
-                        .props('dense outlined').style('width: 74px').tooltip('repetitions')
+                # as wide as the boxes above (170 px); captions above the boxes, as for the early-stopping criteria
+                with ui.row().classes('items-end gap-1 no-wrap').style('width: 170px') \
+                        .bind_visibility_from(f, 'bootstrap'):
+                    with ui.column().classes('gap-1').style('flex: 1; min-width: 0'):
+                        ui.label('Samples').classes('muted').style('font-size: 11px')
+                        ui.number(value=f['boot_n'], min=1, format='%.0f', on_change=lambda e: e.value and f.__setitem__('boot_n', int(e.value))) \
+                            .props('dense outlined').classes('w-full').tooltip('sample size per draw').mark('boot-n')
+                    ui.label('×').classes('muted').style('padding-bottom: 6px')
+                    with ui.column().classes('gap-1').style('flex: 1; min-width: 0'):
+                        ui.label('Reps').classes('muted').style('font-size: 11px')
+                        ui.number(value=f['boot_reps'], min=1, format='%.0f', on_change=lambda e: e.value and f.__setitem__('boot_reps', int(e.value))) \
+                            .props('dense outlined').classes('w-full').tooltip('repetitions').mark('boot-reps')
             with line('Early stop'):
                 ui.switch('Stop early when the ranking is stable', value=f.setdefault('early_stop', True), on_change=lambda e: f.__setitem__('early_stop', e.value)) \
                     .props('dense').bind_visibility_from(f, 'bootstrap') \
@@ -207,11 +213,11 @@ class FitTab:
                             ('es_round', 10, 'repetitions per round between checks', 'Round size', 'reps'),
                             ('es_patience', 3, 'rounds without a change before stopping', 'Patience', 'rounds'),
                             ('es_min', 20, 'never stop before this many repetitions', 'Minimum', 'reps')):
-                        with ui.column().classes('gap-1'):
+                        with ui.column().classes('gap-1').style('flex: 1; min-width: 0'):
                             ui.label(cap).classes('muted').style('font-size: 11px')
                             ui.number(value=f.setdefault(key, default), min=1, format='%.0f', suffix=suf,
                                       on_change=lambda e, key=key: e.value and f.__setitem__(key, int(e.value))) \
-                                .props('dense outlined').style('width: 96px').tooltip(tip)
+                                .props('dense outlined').classes('w-full').tooltip(tip)
             with line('Timeout'):
                 ui.label('Timeout per fit')
                 ui.number(value=f['timeout'], min=1, format='%.0f', suffix='s',
