@@ -24,6 +24,7 @@ from .dropzone import drop_target
 from .state import REPO
 from .widgets import FilePicker, rel
 from ..fitparams import mrssim_columns, read as read_fitparams
+from ..distributions import resolve
 from ..osprey_units import convert_spec, in_mrssim_units, is_line_shift
 
 GROUPS = [('ampl', 'Amplitudes'), ('lorentzLB', 'Lorentzian LB'), ('freqShift', 'Line shifts'),
@@ -103,8 +104,8 @@ def load_result(folder: str) -> dict:
 
 
 def refit(name: str, data: np.ndarray) -> dict:
-    """Fit one scipy distribution (used for the runner-up curves only)."""
-    dist = getattr(stats, name)
+    """Fit one distribution (used for the runner-up curves only)."""
+    dist = resolve(name)
     p = dist.fit(data)
     keys = (dist.shapes.split(', ') if dist.shapes else []) + ['loc', 'scale']
     return dict(zip(keys, p))
@@ -580,7 +581,7 @@ class FitTab:
         traces = []
         if best:
             name, kw = next(iter(best.items()))
-            d0 = getattr(stats, name)(**kw)
+            d0 = resolve(name)(**kw)
             lo, hi = (np.percentile(data, [0, 100]) if data is not None and len(data) else d0.ppf([0.005, 0.995]))
             pad = 0.1 * (hi - lo or 1)
             x = np.linspace(lo - pad, hi + pad, 300)
@@ -590,7 +591,7 @@ class FitTab:
                 for i, (n2, _) in enumerate(ranking[1:3]):
                     try:
                         kw2 = refit(n2, data)
-                        traces.append(dict(x=x.tolist(), y=getattr(stats, n2)(**kw2).pdf(x).tolist(), mode='lines', name=n2,
+                        traces.append(dict(x=x.tolist(), y=resolve(n2)(**kw2).pdf(x).tolist(), mode='lines', name=n2,
                                            line=dict(color=c['amber'] if i == 0 else c['muted'], width=1.4, dash=None if i == 0 else 'dot')))
                     except Exception:  # noqa: BLE001
                         pass

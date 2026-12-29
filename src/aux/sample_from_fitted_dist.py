@@ -9,6 +9,10 @@ from scipy.linalg import eigh
 from scipy.io import loadmat
 
 from .aux import order_metab, gaussian_copula_sample
+try:
+    from ..distributions import resolve, is_known
+except ImportError:   # aux imported as a top-level package (src/ on the path)
+    from distributions import resolve, is_known
 
 
 __all__ = ['populate_params_from_distributions', 'sample_from_copula', 'resolve_column_targets']
@@ -23,10 +27,10 @@ def _sample_scipy_spec(spec, n, rng):
         raise ValueError(f"Expected one scipy distribution spec, got: {spec}")
 
     dist_name, kwargs = next(iter(spec.items()))
-    if not hasattr(stats, dist_name):
-        raise ValueError(f"Unknown scipy distribution: {dist_name}")
+    if not is_known(dist_name):
+        raise ValueError(f"Unknown distribution: {dist_name}")
 
-    dist = getattr(stats, dist_name)(**kwargs)
+    dist = resolve(dist_name)(**kwargs)
     x = dist.rvs(size=n, random_state=rng)
     return np.asarray(x, dtype=np.float32).reshape(n)
 
@@ -338,9 +342,9 @@ def sample_from_copula(
     marginals: list = []
     for json_key, spec in dist_db.items():
         dist_name, dist_kwargs = next(iter(spec.items()))
-        if not hasattr(stats, dist_name):
-            raise ValueError(f"Unknown scipy distribution '{dist_name}' in JSON key '{json_key}'.")
-        marginals.append(getattr(stats, dist_name)(**dist_kwargs))
+        if not is_known(dist_name):
+            raise ValueError(f"Unknown distribution '{dist_name}' in JSON key '{json_key}'.")
+        marginals.append(resolve(dist_name)(**dist_kwargs))
 
     col_targets = resolve_column_targets(list(dist_db.keys()), ind, name_map=name_map,
                                          global_param_map=global_param_map,

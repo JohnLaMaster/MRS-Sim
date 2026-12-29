@@ -9,6 +9,7 @@ from nicegui import run, ui
 from scipy import stats
 
 from .. import engine
+from ..distributions import CUSTOM, default_spec, resolve
 from . import theme
 from .state import (BASIS_DIR, CONFIG_DIR, REPORT_MAIN, REPORT_MORE, REPO, basis_info, is_mm, labels_for,
                     list_basis_sets)
@@ -16,7 +17,7 @@ from .dropzone import drop_target
 from .widgets import FilePicker, dict_editor, rel
 
 DISTS = ['uniform', 'norm', 'lognorm', 'truncnorm', 'halfnorm', 'gamma', 'beta', 'weibull_min',
-         'nakagami', 'cauchy', 'expon', 'vonmises']
+         'nakagami', 'cauchy', 'expon', 'vonmises', 'truncnorm_gamma', 'uniform_gamma']
 UNITS = {'ampl': '[a.u.]', 'lorentzLB': 's⁻¹', 'freqShift': 'Hz', 'gaussLB': 's⁻²', 'gaussLB_MM': 's⁻²',
          'global_freqShift': 'Hz', 'ph0': '°', 'ph1': '°', 'SNR': '—'}
 
@@ -49,10 +50,10 @@ def _spec_fields(spec):
     if name == 'uniform':
         lo = kw.get('loc', 0.0)
         return [('low', 'low', lo), ('high', 'high', lo + kw.get('scale', 1.0))]
-    dist = getattr(stats, name)
+    dist = resolve(name)
     shapes = [s.strip() for s in (dist.shapes or '').split(',') if s.strip()]
-    return [(k, k, kw.get(k, 1.0 if k in shapes else (0.0 if k == 'loc' else 1.0)))
-            for k in shapes + ['loc', 'scale']]
+    keys = shapes if name in CUSTOM else shapes + ['loc', 'scale']   # MRS-Sim mixtures: loc 0, scale 1 fixed
+    return [(k, k, kw.get(k, 1.0 if k in shapes else (0.0 if k == 'loc' else 1.0))) for k in keys]
 
 
 def _spec_set(spec, key, value):
@@ -68,7 +69,9 @@ def _spec_set(spec, key, value):
 def _default_spec(name, like=None):
     if name == 'uniform':
         return {'uniform': {'loc': 0.0, 'scale': 1.0}}
-    dist = getattr(stats, name)
+    if name in CUSTOM:
+        return default_spec(name, 1.0 if like is None else like)
+    dist = resolve(name)
     shapes = [s.strip() for s in (dist.shapes or '').split(',') if s.strip()]
     kw = {s: 1.0 for s in shapes}
     kw.update(loc=0.0, scale=1.0)
@@ -80,7 +83,7 @@ def _default_spec(name, like=None):
 def _median(spec):
     try:
         name, kw = next(iter(spec.items()))
-        return float(getattr(stats, name)(**kw).median())
+        return float(resolve(name)(**kw).median())
     except Exception:  # noqa: BLE001
         return 0.0
 

@@ -70,7 +70,11 @@ def convert_spec(spec: dict, n: int = 20000, seed: int = 0) -> dict:
         else:
             kw['loc'], kw['scale'] = -kw.get('loc', 0.0) * a, kw.get('scale', 1.0) * a
         return {name: kw}
-    x = -getattr(stats, name)(**kw).rvs(size=n, random_state=np.random.default_rng(seed)) * a
+    try:
+        from .distributions import resolve
+    except ImportError:   # src/ on the path (findParamDist.py)
+        from distributions import resolve
+    x = -resolve(name)(**kw).rvs(size=n, random_state=np.random.default_rng(seed)) * a
     x = x[np.isfinite(x)]
     lo, hi = np.percentile(x, [0.5, 99.5])
     s, loc, scale = stats.skewnorm.fit(x[(x >= lo) & (x <= hi)])

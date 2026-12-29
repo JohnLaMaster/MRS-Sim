@@ -44,6 +44,7 @@ from scipy import stats
 
 from .aux.sample_from_fitted_dist import resolve_column_targets, sample_from_copula
 from .mainFcns import prepare, simulate
+from .distributions import is_known, resolve
 from .osprey_units import in_mrssim_units, is_line_shift
 
 __all__ = ['DEFAULT_NAME_MAP', 'SUFFIX_TO_IND', 'GLOBAL_PARAM_MAP', 'runtime_config',
@@ -122,9 +123,9 @@ def _draw(spec, n):
     name, kw = next(iter(spec.items()))
     if name == 'fixed':
         return np.full(n, float(kw), dtype=np.float32)
-    if not hasattr(stats, name):
-        raise ValueError(f'Unknown scipy.stats distribution: {name}')
-    return np.asarray(getattr(stats, name)(**kw).rvs(size=n), dtype=np.float32).reshape(n)
+    if not is_known(name):
+        raise ValueError(f'Unknown distribution: {name}')
+    return np.asarray(resolve(name)(**kw).rvs(size=n), dtype=np.float32).reshape(n)
 
 
 def _flat(target):

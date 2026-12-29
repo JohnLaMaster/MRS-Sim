@@ -17,8 +17,9 @@ from scipy.io import loadmat as ioloadmat, savemat as iosavemat
 # from scipy import stats
 # from copy import deepcopy, copy
 
-from fitter import Fitter as Fitter
-from fitter import get_common_distributions, get_distributions
+from fitter import get_common_distributions
+from fitter_custom import Fitter   # fitter.Fitter that also fits the mixtures of distributions.py
+from distributions import CUSTOM as CUSTOM_DIST
 
 from types import GeneratorType
 from typing import Tuple, Optional
@@ -34,7 +35,14 @@ NONNEGATIVE_DIST = [
     "gamma", "lognorm", "weibull_min", "nakagami", "truncexpon", "truncnorm", "truncweibull_min",
     "expon", "chi2",
     "halfcauchy", "halflogistic", "halfnorm", "halfgennorm", #"beta"
+    "truncnorm_gamma", "uniform_gamma",   # two-component mixtures with a smooth tail to 0 (distributions.py)
 ]
+
+
+def get_distributions():
+    """Every scipy.stats distribution that can be fitted, and the MRS-Sim ones."""
+    from fitter import get_distributions as scipy_distributions
+    return [d for d in scipy_distributions() if d not in CUSTOM_DIST] + list(CUSTOM_DIST)
 
 
 _POOL = None   # process pool for the bootstrap repetitions (created on first use, reused for every variable)
@@ -42,8 +50,10 @@ _POOL = None   # process pool for the bootstrap repetitions (created on first us
 
 def _quiet_fitter():
     """fitter logs one INFO line per distribution and fit (millions of lines with bootstrapping)."""
+    import logging
+    logging.getLogger('fitter').setLevel(logging.ERROR)   # fitter >= 1.8.1 logs with the standard library
     try:
-        from loguru import logger
+        from loguru import logger                          # older versions with loguru
         logger.disable('fitter')
     except Exception:  # noqa: BLE001
         pass
