@@ -29,7 +29,8 @@ with open(CONFIG_DIR / 'config_template.json') as _f:
 TEMPLATE_CRLB = {'ppm_range': [0.2, 4.2], 'spline': 'bspline', 'knot_spacing': 0.4,
                  'include': ['amp', 'd', 'g', 'fshift', 'phi0', 'phi1', 'beta'], 'chunk_size': 8}
 
-# per-transient artifacts (Transients panel): config flag, switch label; ranges in config['parameters'][flag]
+# per-transient artifacts (artifact list, after Transients; usable once it is on): config flag, label; their
+# ranges (config['parameters'][flag]) are set in the Transients panel
 COIL_OPTIONS = [('coil_sens', 'Sensitivity'), ('coil_fshift', 'Frequency drift'), ('coil_phi0', 'Zero-order phase drift'),
                 ('coil_phi1', 'First-order phase drift')]
 SNR_COMBO = {'combined': 'Coil-combined spectrum', 'transient': 'Each transient'}
@@ -49,6 +50,10 @@ ARTIFACTS = [
     ('Eddy currents', 'eddy', 'FID-A model (A, tc)'),
     ('B0 inhomogeneity', 'b0', 'voxel field map'),
     ('Transients', 'transients', 'coils · averages'),
+    ('Coil sensitivity', 'coil_sens', 'per transient'),
+    ('Frequency drift', 'coil_fshift', 'per transient'),
+    ('Zero-order phase drift', 'coil_phi0', 'per transient'),
+    ('First-order phase drift', 'coil_phi1', 'per transient'),
     ('Apodization', 'apodize', 'time domain'),
     ('Zero filling', 'zero_fill', 'points'),
 ]
@@ -332,9 +337,9 @@ class DesignTab:
                 self._sm_source = ui.label().classes('muted').style('font-size: 11px')
             with ui.row().classes('items-center gap-1'):
                 ui.switch('Compact', value=self.sm_compact, on_change=self.set_sm_compact).props('dense') \
-                    .mark('sm-compact').tooltip('One equation: 1a-1c nested into each other')
+                    .mark('sm-compact').style('margin-right: 6px')   # spaced like Copy LaTeX and the download icon.tooltip('One equation: 1a-1c nested into each other')
                 ui.switch('Labels', value=self.sm_labels, on_change=self.set_sm_labels).props('dense') \
-                    .mark('sm-labels').tooltip('The labels under the terms, as in the paper')
+                    .mark('sm-labels').style('margin-right: 3px')   # (the button adds its own padding).tooltip('The labels under the terms, as in the paper')
                 ui.button('Copy LaTeX', icon='content_copy', on_click=self.copy_latex).props('flat dense no-caps size=sm') \
                     .mark('sm-copy')
                 ui.button('Download .tex', icon='download', on_click=self.download_latex) \
@@ -673,14 +678,18 @@ class DesignTab:
         c = self.s.cfg
         if flag == 'transients':
             return int(c.get('num_coils', 1) or 1) > 1
+        if flag in dict(COIL_OPTIONS) and not self._is_on('transients'):
+            return False
         return bool(c.get(flag, False))
-
-    def set_coil_option(self, key, value):
-        self.s.cfg[key] = bool(value)     # its range shows / hides by binding
-        self.refresh_sm()
 
     def toggle_artifact(self, flag):
         c = self.s.cfg
+        if flag in dict(COIL_OPTIONS):   # its range in the Transients panel shows / hides by binding
+            if self._is_on('transients'):
+                c[flag] = not c.get(flag, False)
+                self.artifacts.refresh()
+                self.refresh_sm()
+            return
         if flag == 'transients':
             c['num_coils'] = 1 if self._is_on(flag) else 8
         else:
@@ -704,7 +713,9 @@ class DesignTab:
         c = self.s.cfg
         with ui.grid().classes('w-full gap-2').style('grid-template-columns: repeat(auto-fill, minmax(165px, 1fr))'):
             for name, flag, sub in ARTIFACTS:
-                with ui.row().classes('art items-center gap-2 no-wrap' + (' art-on' if self._is_on(flag) else '')) \
+                off = flag in dict(COIL_OPTIONS) and not self._is_on('transients')   # greyed out until Transients
+                with ui.row().classes('art items-center gap-2 no-wrap' + (' art-on' if self._is_on(flag) else '')
+                                      + (' art-disabled' if off else '')) \
                         .on('click', lambda flag=flag: self.toggle_artifact(flag)).mark(f'art-{flag}'):
                     ui.element('span').classes('dot')
                     with ui.column().classes('gap-0'):
@@ -773,10 +784,7 @@ class DesignTab:
                     .tooltip('Coil-combined: the SNR parameter is the SNR after combining the transients; each one '
                              'gets SNR/√N. Each transient: the SNR parameter is per transient and the combined SNR '
                              'is about √N higher.')
-        with ui.row().classes('items-center gap-4'):
-            for k, lab in COIL_OPTIONS:
-                ui.switch(lab, value=bool(c.get(k)), on_change=lambda e, k=k: self.set_coil_option(k, e.value)) \
-                    .props('dense').mark(f'coil-{k}')
+        # (the per-transient artifacts are switched on in the artifact list)
         # sampling ranges ([low, high]) of every option, shown while its switch is on (no re-render: the
         # page keeps its scroll position)
         units = {'coil_fshift': self.fshift_unit('coil_fshift'), 'coil_phi0': '°', 'coil_phi1': '°/ppm'}

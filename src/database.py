@@ -48,9 +48,10 @@ QUANTITIES = [  # key, header test, label, unit
 ]
 # References MRS-Sim adds itself (resolved at sync time like the database's)
 BUILTIN_REFS = {
-    'mrssim': {'doi': '10.1002/nbm.70130', 'label': 'MRS-Sim', 'why': 'simulator'},
+    'mrssim': {'doi': '10.1002/nbm.70130', 'label': 'MRS-Sim', 'why': 'Simulator'},
     'synmrs': {'doi': '10.1002/nbm.70427', 'label': 'Synthetic Data in MRS', 'why': 'MRSsynMRS report'},
-    'osprey': {'doi': '10.1016/j.jneumeth.2020.108827', 'label': 'Osprey', 'why': 'fitted parameter distributions'},
+    'osprey': {'doi': '10.1016/j.jneumeth.2020.108827', 'label': 'Osprey',
+               'why': 'Spectral fitting · Fitted parameter distributions'},
     'augmentrum': {'doi': None, 'label': 'Augmentrum', 'why': 'Gaussian-copula sampling',
                    'bibtex': '@unpublished{LaMaster_Augmentrum,\n  author = {LaMaster, John and others},\n'
                              '  title  = {Augmentrum},\n  note   = {In preparation; replace with the published '
@@ -429,6 +430,13 @@ def source_refs(source: str, key: str = None) -> list:
     return [x for x in re.split(r'[,\s]+', source) if x]
 
 
+def cite_refs(source: str, key: str = None) -> list:
+    """The citations a value sent to the simulation carries: its source's citation numbers, except for a
+    recommendation, which is MRS-Sim's own (published with MRS-Sim: cited as 'mrssim', not as the literature
+    it was derived from)."""
+    return ['mrssim'] if (source or '').startswith('rec') else source_refs(source, key)
+
+
 def cite_author_year(n: str):
     """('Govindaraju', '2000') for citation number n. The year comes from the resolved BibTeX entry when there
     is one (else the sheet's text); the surname from the sheet's text when it starts with 'Surname, X.' (keeps
@@ -467,10 +475,13 @@ def refs_name(refs) -> str:
     """Citation numbers -> 'Govindaraju 2000, 2015; Tkáč 2017' (one name per author, years ascending)."""
     by = {}
     for n in refs:
+        if n == 'mrssim':
+            by.setdefault('MRS-Sim recommended', [])
+            continue
         ay = cite_author_year(n)
         if ay and ay[1] not in by.setdefault(ay[0], []):
             by[ay[0]].append(ay[1])
-    return '; '.join(f'{a} {", ".join(sorted(y))}' for a, y in by.items())
+    return '; '.join(f'{a} {", ".join(sorted(y))}'.strip() for a, y in by.items())
 
 
 def variant_name(v: dict, key: str = None) -> str:
@@ -694,6 +705,67 @@ def d_from_T2(T2_ms: float) -> float:
     return max(1000.0 / T2_ms - BASIS_PREBROADENING, 0.0)
 
 
+# Short title headers of database sources in the reference list, by 'Author year' (refs_name). Sources with the
+# same header are listed as one entry ('De Graaf 2007, 2019'); sources without one are headed by author and year.
+REF_TITLES = {
+    'De Graaf 2007': 'In Vivo NMR Spectroscopy',
+    'De Graaf 2019': 'In Vivo NMR Spectroscopy',
+    'Gudmundson 2023': 'Meta-Analysis Database',
+    'Govindaraju 2000': 'Brain Metabolite Shifts and Couplings',
+    'Govindaraju 2015': 'Brain Metabolite Shifts and Couplings',
+    'Tkáč 2017': 'Refined CMRR NMR Parameters',
+    'Wyss 2018': 'Metabolite T2 at 3 T',
+    'Landheer 2019': 'MARSS Basis Simulator',
+    'Near 2013': 'Unedited GABA at 3 T',
+    'Wermter 2017': 'Temperature-Dependent Chemical Shifts',
+    'Choi 2012': '2HG in IDH-Mutant Gliomas',
+    'Choi 2013': 'Citrate in Brain Tumors',
+    'Branzoli 2019': 'Cystathionine in Brain Tumors',
+    'Hamilton 2010': 'Liver Fat Spectrum',
+    'Jung 1997': 'ATP ³¹P J-Couplings',
+    'Deelchand 2015': '³¹P LCModel Quantification',
+    'Santos-Díaz 2020': '³¹P MRS Methods Review',
+    'Ren 2015': '31P-MRS of Healthy Human Brain',
+    'Valkovič 2017': '³¹P MRS of Muscle and Liver',
+}
+WHAT_PLURAL = {'concentration': 'concentrations'}
+CITED_QUANTITIES = ('concentration', 'conc', 'T2', 'T1')
+
+
+def reference_rows(refs: list) -> list:
+    """references_for's entries grouped for display: [{title, sub, keys, selected, bibtex}]. A database source
+    reads 'In Vivo NMR Spectroscopy' / 'De Graaf 2007, 2019 · Database: concentrations'."""
+    rows = {}
+    for r in refs:
+        title = REF_TITLES.get(r.get('author_year'), r['label']) if r.get('cite') else r['label']
+        row = rows.setdefault(title, {'title': title, 'keys': [], 'cites': [], 'what': [], 'why': r['why'],
+                                      'selected': True, 'bibtex': []})
+        row['keys'].append(r['key'])
+        row['bibtex'].append(r['bibtex'])
+        row['selected'] = row['selected'] and r['selected']
+        if r.get('cite'):
+            row['cites'].append(r['cite'])
+            row['what'] += [w for w in r['what'] if w not in row['what']]
+    for row in rows.values():
+        if row['cites']:
+            row['sub'] = f"{refs_name(row['cites'])} · Database: " + \
+                ', '.join(WHAT_PLURAL.get(w, w) for w in sorted(row['what']))
+        else:
+            ay = bib_author_year(row['bibtex'][0])
+            row['sub'] = f"{ay} · {row['why']}" if ay else row['why']
+    return list(rows.values())
+
+
+def bib_author_year(bibtex: str) -> str:
+    """'LaMaster 2025' from a BibTeX entry (first author's surname and the year; 'in preparation' for an
+    @unpublished entry)."""
+    f = {k.lower(): v for k, v in _split_fields(bibtex[bibtex.find(',') + 1:bibtex.rfind('}')])}
+    first = re.split(r'\s+and\s+', f.get('author', '').strip('{} '))[0]
+    name = first.split(',')[0].strip(' {}') if ',' in first else (first.split() or [''])[-1].strip('{}')
+    year = '(in preparation)' if bibtex.lstrip().lower().startswith('@unpublished') else f.get('year', '').strip('{} ')
+    return f'{name} {year}'.strip()
+
+
 def references_for(cfg: dict, report: bool = False) -> list:
     """The references a config's dataset should cite: [{key, label, why, bibtex, auto}].
     MRS-Sim always; the synthetic-data reporting paper with the MRSsynMRS report; Augmentrum (and Osprey for the fitted distributions) with a copula; every database
@@ -703,26 +775,31 @@ def references_for(cfg: dict, report: bool = False) -> list:
     builtin = meta.get('builtin', {})
     out = []
 
-    def add(key, label, why):
+    def add(key, label, why, **kw):
         if key and key in bib and all(o['key'] != key for o in out):
-            out.append({'key': key, 'label': label, 'why': why, 'bibtex': bib[key]})
-    add(builtin.get('mrssim'), 'MRS-Sim', 'simulator')
+            out.append({'key': key, 'label': label, 'why': why, 'bibtex': bib[key], **kw})
+    add(builtin.get('mrssim'), 'MRS-Sim', BUILTIN_REFS['mrssim']['why'])
     if report:
-        add(builtin.get('synmrs'), 'Synthetic Data in MRS (MRSsynMRS)', 'MRSsynMRS report')
+        add(builtin.get('synmrs'), 'Synthetic Data in MRS', BUILTIN_REFS['synmrs']['why'])
     s = cfg.get('sampling') or {}
     if s.get('copula'):
-        add(builtin.get('augmentrum'), 'Augmentrum', 'Gaussian-copula sampling')
-        add(builtin.get('osprey'), 'Osprey', 'fitted parameter distributions')
+        add(builtin.get('augmentrum'), 'Augmentrum', BUILTIN_REFS['augmentrum']['why'])
+        add(builtin.get('osprey'), 'Osprey', BUILTIN_REFS['osprey']['why'])
     used = {}
     for label, p in (s.get('provenance') or {}).items():
-        if label in (s.get('parameters') or {}):
+        # only the sources of sampled values (concentration, T2, T1); spin-system definitions (shifts, J) are the
+        # basis set's, which is not simulated here
+        if label in (s.get('parameters') or {}) and p.get('what', p.get('quantity')) in CITED_QUANTITIES:
             for n in p.get('refs', []):
+                if n == 'mrssim':   # a recommended value: MRS-Sim, cited above
+                    continue
                 used.setdefault(n, set()).add(p.get('what', p.get('quantity', '')))
     cites = meta.get('citations', {})
     for n in sorted(used, key=lambda x: [int(k) for k in x.split('+')]):
         c = cites.get(n)
         if c:
-            add(c['key'], refs_name([n]) or c['key'], 'database: ' + ', '.join(sorted(used[n])))
+            add(c['key'], refs_name([n]) or c['key'], 'database: ' + ', '.join(sorted(used[n])),
+                cite=n, author_year=refs_name([n]), what=sorted(used[n]))
     excl = set((cfg.get('report') or {}).get('references_exclude') or [])
     for o in out:
         o['selected'] = o['key'] not in excl or o['key'] == builtin.get('mrssim')

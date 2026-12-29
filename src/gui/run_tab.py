@@ -35,7 +35,7 @@ class RunTab:
 
     def build(self):
         with ui.row().classes('w-full workspace gap-3 no-wrap items-stretch'):
-            with ui.column().classes('col-scroll gap-3').style('width: 340px; flex: none'):
+            with ui.column().classes('col-scroll col-fill gap-3').style('width: 340px; flex: none'):
                 self.left()
             with ui.column().classes('col-scroll gap-3').style('flex: 1; min-width: 0'):
                 self.center()
@@ -178,14 +178,14 @@ class RunTab:
                      'adds the synthetic-data reporting paper; the copula adds Augmentrum and Osprey; values sent '
                      'from the Database tab add their sources.') \
                 .classes('muted').style('font-size: 11px')
-            for r in refs:
-                fixed = r['key'] == refs[0]['key'] and r['label'] == 'MRS-Sim'
+            for r in db.reference_rows(refs):
+                fixed = r['title'] == 'MRS-Sim'
                 with ui.row().classes('w-full items-start no-wrap gap-2').style('border-top: 1px solid var(--border); padding-top: 6px'):
-                    ui.checkbox(value=r['selected'], on_change=lambda e, k=r['key']: self.toggle_ref(k, e.value)) \
+                    ui.checkbox(value=r['selected'], on_change=lambda e, ks=r['keys']: self.toggle_ref(ks, e.value)) \
                         .props('dense' + (' disable' if fixed else ''))
                     with ui.column().classes('gap-0').style('min-width: 0'):
-                        ui.label(r['label']).style('font-weight: 600')
-                        ui.label(f"{r['key']} · {r['why']}").classes('mono muted').style('font-size: 11px; word-break: break-all')
+                        ui.label(r['title']).style('font-weight: 600')
+                        ui.label(r['sub']).classes('muted').style('font-size: 11px')
             sel = [r for r in refs if r['selected']]
             with ui.expansion(f'BibTeX ({len(sel)} entries)').classes('w-full').props('dense'):
                 ui.code('\n\n'.join(r['bibtex'] for r in sel), language='bibtex').classes('w-full') \
@@ -193,12 +193,13 @@ class RunTab:
             if not refs:
                 ui.label('No references: sync the database on the Database tab.').classes('muted')
 
-    def toggle_ref(self, key, on):
+    def toggle_ref(self, keys, on):
         excl = self.s.cfg.setdefault('report', {}).setdefault('references_exclude', [])
-        if on and key in excl:
-            excl.remove(key)
-        elif not on and key not in excl:
-            excl.append(key)
+        for key in keys:
+            if on and key in excl:
+                excl.remove(key)
+            elif not on and key not in excl:
+                excl.append(key)
         self.references.refresh()
 
     def download_bib(self):

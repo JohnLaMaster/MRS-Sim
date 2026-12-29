@@ -133,7 +133,7 @@ class FitTab:
     # ------------------------------------------------------------------ layout
     def build(self):
         with ui.row().classes('w-full workspace gap-3 no-wrap items-stretch'):
-            with ui.column().classes('col-scroll gap-3').style('width: 340px; flex: none'):
+            with ui.column().classes('col-scroll col-fill gap-3').style('width: 340px; flex: none'):
                 self.left()
             with ui.column().classes('col-scroll gap-3').style('flex: 1; min-width: 0'):
                 self.progress()
@@ -563,16 +563,26 @@ class FitTab:
             return
         if f['view_label'] not in labels:
             f['view_label'] = 'NAA_ampl' if 'NAA_ampl' in labels else labels[0]
-        ui.select(labels, value=f['view_label'], with_input=True,
-                  on_change=lambda e: (f.__setitem__('view_label', e.value), self.hist_view.refresh(res))) \
-            .props('dense outlined options-dense').classes('w-full mono')
-        self.hist_view(res)
-
-        if res['corr'] is not None:
-            with ui.row().classes('w-full items-baseline justify-between q-mt-sm'):
+        # two views, so neither needs scrolling: the distributions (filled in while the fit runs) and the
+        # correlation matrix (written when it finishes)
+        pane = f.setdefault('view_pane', 'dist')
+        ui.toggle({'dist': 'Distributions', 'corr': 'Correlation matrix'}, value=pane,
+                  on_change=lambda e: (f.__setitem__('view_pane', e.value), self.result.refresh())) \
+            .props('dense no-caps unelevated toggle-color=primary spread').classes('src-toggle w-full') \
+            .style('flex: none; min-height: 30px').mark('fit-pane')
+        if pane == 'dist':
+            ui.select(labels, value=f['view_label'], with_input=True,
+                      on_change=lambda e: (f.__setitem__('view_label', e.value), self.hist_view.refresh(res))) \
+                .props('dense outlined options-dense').classes('w-full mono')
+            self.hist_view(res)
+        elif res['corr'] is not None:
+            with ui.row().classes('w-full items-baseline justify-between'):
                 ui.label(f"Correlation · {f['view_tag']}").classes('font-semibold')
                 ui.label(f"{len(res['labels'])} × {len(res['labels'])} · −1 red · +1 blue").classes('muted').style('font-size: 11px')
-            ui.plotly(self.corr_figure(res)).classes('w-full').style('height: 380px')
+            ui.plotly(self.corr_figure(res)).classes('w-full').style('height: 410px')
+        else:
+            ui.label('The correlation matrix is computed when the fit has finished (with the correlation switch on).') \
+                .classes('muted')
         with ui.row().classes('w-full gap-2'):
             ui.button('Use as copula in Design', icon='east', on_click=lambda: self.use(res)).props('outline dense')
         ui.label(rel(res['folder'])).classes('mono muted').style('font-size: 11px')
@@ -633,7 +643,7 @@ class FitTab:
 
     def corr_figure(self, res):
         lab = res['labels']
-        lay = theme.plot_layout(self.s.dark, self.s.accent, height=380, margin=dict(l=10, r=10, t=10, b=10),
+        lay = theme.plot_layout(self.s.dark, self.s.accent, height=410, margin=dict(l=10, r=10, t=10, b=10),
                                 xaxis=dict(showticklabels=False, showgrid=False), yaxis=dict(showticklabels=False, showgrid=False, autorange='reversed', scaleanchor='x'))
         tr = dict(type='heatmap', z=np.round(res['corr'], 3).tolist(), x=lab, y=lab, zmin=-1, zmax=1, zmid=0, colorscale=CORR_SCALE,
                   colorbar=dict(thickness=10, len=0.9), hovertemplate='%{y} × %{x}<br>r = %{z}<extra></extra>')

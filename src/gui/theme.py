@@ -44,6 +44,7 @@ body {{ background: var(--bg); color: var(--text); font-family: Inter, system-ui
 .chip {{ padding: 2px 8px; border-radius: 6px; font: 500 11px 'JetBrains Mono', monospace; cursor: pointer; user-select: none; }}
 .chip-mm.chip-on {{ background: color-mix(in srgb, var(--violet) 18%, transparent); color: var(--violet); border-color: color-mix(in srgb, var(--violet) 40%, transparent); }}
 .art {{ border: 1px solid var(--border); border-radius: 8px; padding: 6px 12px; cursor: pointer; min-height: 40px; }}
+.art-disabled {{ opacity: .4; cursor: default; }}
 .art-on {{ background: var(--raised); border-color: color-mix(in srgb, var(--accent) 45%, transparent); }}
 .dot {{ width: 8px; height: 8px; border-radius: 4px; flex: none; background: var(--border); }}
 .art-on .dot {{ background: var(--accent); }}
@@ -55,6 +56,8 @@ body {{ background: var(--bg); color: var(--text); font-family: Inter, system-ui
 /* header 56 + tab padding 2 x 16 + footer 28 + a few px of rounding: the page itself never scrolls */
 .workspace {{ height: calc(100vh - 124px); overflow: hidden; }}
 .col-scroll {{ overflow-y: auto; max-height: 100%; }}
+/* a column whose last panel reaches down to the bottom of the workspace, level with the neighbouring column */
+.col-fill > .panel:last-child {{ flex: 1 0 auto; }}
 .ptable td, .ptable th {{ padding: 5px 10px; border-top: 1px solid var(--border); vertical-align: middle; }}
 .ptable th {{ background: var(--raised); color: var(--muted); font-weight: 600; text-align: left; border-top: 0; }}
 .ptable tr.child td {{ background: color-mix(in srgb, var(--raised) 55%, transparent); }}

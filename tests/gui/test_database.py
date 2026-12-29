@@ -23,16 +23,24 @@ async def test_send_to_design_and_references(user: User):
     ov, prov = s.cfg['sampling']['parameters'], s.cfg['sampling']['provenance']
     assert ov['NAA_ampl'] == {'uniform': {'loc': 2.465, 'scale': pytest.approx(25.344 - 2.465)}}
     assert ov['NAA_lorentzLB'] == {'fixed': pytest.approx(1000 / 268 - 1, abs=1e-5)}
-    assert prov['NAA_ampl']['refs'] == ['6', '2'] and prov['NAA_lorentzLB']['refs'] == ['11', '6']
-    assert s.cfg['report']['concentration_source'].startswith('database: 10.1016/j.ab.2023.115227')
+    # "Recommended" values are MRS-Sim's own: cited as MRS-Sim, not as the literature they were derived from
+    assert prov['NAA_ampl']['refs'] == ['mrssim'] and prov['NAA_lorentzLB']['refs'] == ['mrssim']
+    assert s.cfg['report']['concentration_source'].startswith('database: 10.1002/nbm.70130')
     # every basis component with database values
     user.find(marker='db-send-all').click()
     assert {'Cr_ampl', 'GABA_ampl', 'mI_ampl', 'Glu_lorentzLB'} <= set(prov)
     keys = [r['key'] for r in db.references_for(s.cfg)]
     assert keys[:3] == ['LaMaster_2025', 'LaMaster_Augmentrum', 'Oeltzschner_2020']
-    assert 'db6_Gudmundson_2023' in keys and 'db11_Wyss_2018' in keys
-    user.find('Run & export').click()
-    await user.should_see('db6_Gudmundson_2023 · database: T2, concentration')
+    # a metabolite without a recommended value falls back to a literature column, which is then cited
+    assert all(p['refs'] == ['mrssim'] for p in prov.values() if p['variant'].startswith('Recommended'))
+    # a literature column is cited by its source; spin-system values (shifts, J) never are
+    prov['Cr_ampl']['refs'], prov['Glu_lorentzLB']['refs'] = ['6'], ['11']
+    prov['GABA_ampl'].update(refs=['3'], what='shift')
+    keys = [r['key'] for r in db.references_for(s.cfg)]
+    assert 'db6_Gudmundson_2023' in keys and 'db11_Wyss_2018' in keys and 'db3_DeGraaf_2019' not in keys
+    user.find('Run & Export').click()
+    await user.should_see('LaMaster 2025 · Simulator')
+    await user.should_see('Meta-Analysis Database')
     # the design table notes where the values came from
     user.find('Design').click()
     await user.should_see('from the database')

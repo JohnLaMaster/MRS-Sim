@@ -25,7 +25,7 @@ async def test_preview_and_run(user: User, tmp_path):
             pass
     await user.should_see('Preview time', retries=5)
     # expand amplitudes and switch SNR to Fixed
-    user.find('Run & export').click()
+    user.find('Run & Export').click()
     await user.should_see('Run simulation')
     from nicegui import ui as _ui
     inputs = [e for e in user.find(_ui.input).elements if str(getattr(e, 'value', '')).endswith('gui_run')]
@@ -114,14 +114,19 @@ async def test_transient_drifts(user: User):
     gui_app.register()
     await user.open('/?tab=design')
     await user.should_see('Zero-order phase drift')
+    # the per-transient artifacts are in the artifact list
     for k in ('coil_fshift', 'coil_phi0'):
-        for el in user.find(marker=f'coil-{k}').elements:
-            el.value = True
+        user.find(marker=f'art-{k}').click()
     await asyncio.sleep(0.2)
     assert s.cfg['coil_fshift'] and s.cfg['coil_phi0']
     await user.should_see('coil_fshift')      # their ranges are editable
     model = user.find(marker='signal-model').elements.pop().content
     assert 'drifts' in model
+    # without transients they are greyed out and cannot be switched
+    user.find(marker='art-transients').click()
+    await asyncio.sleep(0.2)
+    user.find(marker='art-coil_phi1').click()
+    assert s.cfg['num_coils'] == 1 and not s.cfg.get('coil_phi1')
 
 
 async def test_artifact_panels_and_series_tab(user: User):
@@ -140,7 +145,7 @@ async def test_artifact_panels_and_series_tab(user: User):
     for el in user.find(marker='apodize-rate').elements:
         el.value = 2.5
     assert s.cfg['apodize'] == 2.5
-    user.find('Spectral series').click()
+    user.find('Spectral Series').click()
     await user.should_see('Add basis set to series')
 
 
@@ -191,11 +196,11 @@ async def test_run_tab_exports_and_report_reference(user: User):
         for el in user.find(marker=f'export-{key}').elements:
             el.value = True
     assert s.cfg['crlb'] and s.cfg['magnitude'] and 'crlb_cfg' in s.cfg
-    await user.should_see('Synthetic Data in MRS (MRSsynMRS)')     # the report is on by default
+    await user.should_see('LaMaster 2026 · MRSsynMRS report')     # the report is on by default
     for el in user.find(marker='export-report').elements:
         el.value = False
     await asyncio.sleep(0.2)
-    await user.should_not_see('Synthetic Data in MRS (MRSsynMRS)')
+    await user.should_not_see('LaMaster 2026 · MRSsynMRS report')
 
 
 async def test_signal_model_compact(user: User):

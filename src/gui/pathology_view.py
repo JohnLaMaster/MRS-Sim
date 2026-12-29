@@ -67,7 +67,7 @@ class PathologyView:
             return None
         lo, hi, typ = r
         return lo, hi, typ if typ is not None else (lo + hi) / 2, db.variant_name(v, 'conc'), \
-            db.source_refs(v['source'], 'conc'), self.base.startswith('gud:')
+            db.cite_refs(v['source'], 'conc'), self.base.startswith('gud:')
 
     def rows(self) -> list:
         ratios = pa.ratios(self.group, self.method) if self.group else {}
@@ -266,6 +266,7 @@ class PathologyView:
             if r:
                 sub += f' · {r["source"]} ×{r["ratio"]:.3f} · {r["n"]} comparisons'
             ui.label(sub).classes('mono').style(f'color: {"var(--accent)" if x["inb"] else "var(--muted)"}; font-size: 11px')
+            self.t.nmr_plot(m)
             ui.html(self.bars(x), sanitize=False).classes('w-full')
             if r and r['how'] != 'own':
                 ui.label(f'From {r["how"]}.').classes('muted').style('font-size: 11px')

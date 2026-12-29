@@ -93,13 +93,13 @@ def index(tab: str = 'design'):
         ui.image('/gui-assets/logo_mark.png').style('width: 32px; height: 32px')
         with ui.row().classes('items-baseline gap-2'):
             ui.label('MRS-Sim').classes('text-lg font-bold')
-            ui.label('synthetic MRS data').classes('muted')
+            ui.label('Synthetic MRS Data').classes('muted')
         with ui.tabs().classes('tabbar q-ml-lg') as tabs:
-            t_fit = ui.tab('Fit distributions')
+            t_fit = ui.tab('Fit distributions', label='Fit Distributions')
             t_design = ui.tab('Design')
-            t_series = ui.tab('Spectral series')
+            t_series = ui.tab('Spectral series', label='Spectral Series')
             t_db = ui.tab('Database')
-            t_run = ui.tab('Run & export')
+            t_run = ui.tab('Run & export', label='Run & Export')
         ui.space()
         with ui.row().classes('items-center gap-1 raised q-px-sm').style('height: 34px'):
             ui.icon('description').classes('muted')

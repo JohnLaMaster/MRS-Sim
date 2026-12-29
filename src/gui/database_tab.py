@@ -75,7 +75,7 @@ class DatabaseTab:
                 self.left()
             with ui.column().classes('col-scroll gap-3').style('flex: 1; min-width: 0'):
                 self.center()
-            with ui.column().classes('col-scroll gap-3').style('width: 420px; flex: none'):
+            with ui.column().classes('col-scroll col-fill gap-3').style('width: 420px; flex: none'):
                 self.right()
 
     def refresh(self):
@@ -338,7 +338,7 @@ class DatabaseTab:
             self.path.right()
             return
         m = self.met()
-        with ui.column().classes('panel w-full gap-3'):
+        with ui.column().classes('panel w-full gap-2'):
             if m is None:
                 ui.label('Select a metabolite.').classes('muted')
                 return
@@ -347,12 +347,8 @@ class DatabaseTab:
                 ui.label(m['name']).classes('text-base font-semibold')
                 ui.label(f'{name} · {"in basis set" if inb else "not in basis set"}') \
                     .classes('mono').style(f'color: {"var(--accent)" if inb else "var(--muted)"}; font-size: 11px')
-            self.plot = ui.plotly(self.sticks(m)).classes('w-full').style('height: 195px')
-            sv = self.stick_variant()
-            ui.label(f'First-order multiplets, {self.LINEWIDTH_HZ:g} Hz lines at {self.s.carrier_MHz():.1f} MHz; '
-                     f'areas ∝ protons per group · δ: {db.variant_name(sv, "shift") if sv else "—"}') \
-                .classes('muted').style('font-size: 11px')
-        with ui.column().classes('panel w-full gap-3'):
+            self.nmr_plot(m)
+        with ui.column().classes('panel w-full gap-2'):
             ui.label('Use in simulation').classes('label-caps')
             if not inb:
                 ui.label(f'{name} is not a component of the current basis set '
@@ -368,6 +364,14 @@ class DatabaseTab:
                     .props('' if inb else 'disable').style('flex: 1').mark('db-send')
                 ui.button('All in basis set', icon='done_all', on_click=self.send_all).props('outline').mark('db-send-all') \
                     .tooltip('The same sources and modes for every basis component the database has values for')
+
+    def nmr_plot(self, m):
+        """The selected metabolite's spectrum and its caption (also shown in the Pathologies view)."""
+        self.plot = ui.plotly(self.sticks(m)).classes('w-full').style(self.PLOT_CSS)
+        sv = self.stick_variant()
+        ui.label(f'First-order multiplets, {self.LINEWIDTH_HZ:g} Hz lines at {self.s.carrier_MHz():.1f} MHz; '
+                 f'areas ∝ protons per group · δ: {db.variant_name(sv, "shift") if sv else "—"}') \
+            .classes('muted').style('font-size: 11px')
 
     def use_card(self, m, q, title, unit):
         u = self.use.get(q)
@@ -432,6 +436,10 @@ class DatabaseTab:
 
     # ------------------------------------------------------------------ spectrum
     LINEWIDTH_HZ = 2.0   # Lorentzian FWHM of the drawn lines: narrow enough to show the multiplets
+    PLOT_PX = 160        # spectrum height used to place the peak labels
+    # the spectrum shrinks with the window (resized by NiceGUI's ResizeObserver), so "Use in simulation" below it
+    # fits without scrolling: 120 px at a 860 px tall page, 230 px from 970 px up
+    PLOT_CSS = 'height: clamp(120px, calc(100vh - 740px), 230px)'
     MULT_N = {'d': 1, 't': 2, 'q': 3, 'p': 4}   # splittings of a first-order multiplet letter
 
     def _variant(self, q):
@@ -499,7 +507,7 @@ class DatabaseTab:
         c = theme.colors(self.s.dark, self.s.accent)
         mhz = self.s.carrier_MHz() or 123.2
         lines = self.lines(m)
-        lay = theme.plot_layout(self.s.dark, self.s.accent, height=195, margin=dict(l=12, r=12, t=8, b=40),
+        lay = theme.plot_layout(self.s.dark, self.s.accent, margin=dict(l=12, r=12, t=8, b=40),
                                 xaxis=dict(title='Chemical Shift (δ) (ppm)', autorange=False, gridcolor=c['grid'],
                                            zeroline=False),
                                 yaxis=dict(visible=False, fixedrange=True))
@@ -520,7 +528,7 @@ class DatabaseTab:
         peaks = [(x, float(y[np.abs(ppm - x) <= max(abs(o) for o, _ in comps) / mhz + 3 * hw].max()), g, '')
                  for x, comps, g in lines]
         curve = (ppm, y)
-        labels, ymax = self.place_labels(peaks, span, plot_px=(380, 230 - 48), curve=curve)
+        labels, ymax = self.place_labels(peaks, span, plot_px=(380, self.PLOT_PX - 48), curve=curve)
         lay['xaxis']['range'] = [x0, x1]
         lay['yaxis']['range'] = [-0.06 * ymax, ymax]       # room below the baseline: the bottom is visible
         data = [dict(x=ppm.tolist(), y=y.tolist(), mode='lines', line=dict(color=c['accent'], width=1.6),
@@ -586,7 +594,7 @@ class DatabaseTab:
             if not u.get('on') or not u.get('variant'):
                 continue
             v = next(x for x in self.d['variants'][q] if x['id'] == u['variant'])
-            refs = db.source_refs(v['source'], q)
+            refs = db.cite_refs(v['source'], q)
             if q == 'conc':
                 label = f'{name}_ampl'
                 if u['mode'] == 'fixed':
@@ -623,7 +631,8 @@ class DatabaseTab:
             for p in prov.values():
                 if p.get('quantity') == q:
                     refs += [n for n in p['refs'] if n not in refs]
-            dois = [cites[n]['doi'] or cites[n]['text'][:60] for n in refs if n in cites]
+            dois = [db.BUILTIN_REFS['mrssim']['doi'] if n == 'mrssim' else cites[n]['doi'] or cites[n]['text'][:60]
+                    for n in refs if n in cites or n == 'mrssim']
             mine = (rep.get(field) or '').startswith('database:')
             if dois and (mine or not (rep.get(field) or '').strip()):
                 rep[field] = 'database: ' + '; '.join(dois)
