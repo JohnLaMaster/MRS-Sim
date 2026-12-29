@@ -185,8 +185,10 @@ class FitTab:
                 ui.number(value=f['nbest'], min=1, max=20, format='%.0f',
                           on_change=lambda e: e.value and f.__setitem__('nbest', int(e.value))) \
                     .props('dense outlined').style('width: 170px')
-            with line('Bootstrap'):
-                ui.switch('Bootstrap', value=f['bootstrap'], on_change=lambda e: f.__setitem__('bootstrap', e.value)).props('dense')
+            with line('Bootstrap').classes('items-end', remove='items-center'):
+                # as tall as the boxes and aligned with their bottom: centred on the boxes, not on box + caption
+                ui.switch('Bootstrap', value=f['bootstrap'], on_change=lambda e: f.__setitem__('bootstrap', e.value)) \
+                    .props('dense').style('height: 30px')
                 # as wide as the boxes above (170 px); captions above the boxes, as for the early-stopping criteria
                 with ui.row().classes('items-end gap-1 no-wrap').style('width: 170px') \
                         .bind_visibility_from(f, 'bootstrap'):
