@@ -3,11 +3,12 @@ from pathlib import Path
 
 from nicegui import app, ui
 
-from . import dropzone, theme
+from . import dropzone, prefs, theme
 from .database_tab import DatabaseTab
 from .design import DesignTab
 from .fit_tab import FitTab
 from .run_tab import RunTab
+from .series_tab import SeriesTab
 from .state import CONFIG_DIR, AppState
 from .widgets import FilePicker
 
@@ -30,11 +31,13 @@ def index(tab: str = 'design'):
 
     design = DesignTab(s, status)
     runner = RunTab(s, status)
+    series = SeriesTab(s, status)
     fit = FitTab(s, status, on_use=lambda: design.refresh())
     database = DatabaseTab(s, status, on_send=lambda: (design.refresh(), runner.sync()))
 
     def set_dark(v):
         s.dark = v
+        prefs.save(dark=v)   # the next start opens in this theme
         dark.value = v
         theme.apply(v, s.accent)
         mode_btn.props(f"icon={'light_mode' if v else 'dark_mode'}")
@@ -44,6 +47,7 @@ def index(tab: str = 'design'):
 
     def set_accent(name):
         s.accent = name
+        prefs.save(accent=name)
         theme.apply(s.dark, name)
         design.restyle()
         fit.result.refresh()
@@ -60,6 +64,7 @@ def index(tab: str = 'design'):
             return
         cfg_name.text = s.name
         design.refresh()
+        series.refresh()
         database.refresh()
         runner.sync()
         ui.notify(f'Opened {s.name}')
@@ -92,6 +97,7 @@ def index(tab: str = 'design'):
         with ui.tabs().classes('tabbar q-ml-lg') as tabs:
             t_fit = ui.tab('Fit distributions')
             t_design = ui.tab('Design')
+            t_series = ui.tab('Spectral series')
             t_db = ui.tab('Database')
             t_run = ui.tab('Run & export')
         ui.space()
@@ -106,14 +112,16 @@ def index(tab: str = 'design'):
                 for name in theme.ACCENTS:
                     ui.menu_item(name, on_click=lambda n=name: set_accent(n))
         mode_btn = ui.button(icon='light_mode' if s.dark else 'dark_mode',
-                             on_click=lambda: set_dark(not s.dark)).props('flat dense').tooltip('Light / dark')
+                             on_click=lambda: set_dark(not s.dark)).props('flat dense').tooltip('Light / dark').mark('theme-toggle')
 
-    start = {'fit': t_fit, 'run': t_run, 'database': t_db, 'db': t_db}.get(tab.lower(), t_design)
+    start = {'fit': t_fit, 'series': t_series, 'run': t_run, 'database': t_db, 'db': t_db}.get(tab.lower(), t_design)
     with ui.tab_panels(tabs, value=start).classes('w-full q-pa-md').style('background: transparent'):
         with ui.tab_panel(t_fit):
             fit.build()
         with ui.tab_panel(t_design):
             design.build()
+        with ui.tab_panel(t_series):
+            series.build()
         with ui.tab_panel(t_db):
             database.build()
         with ui.tab_panel(t_run):
@@ -122,6 +130,8 @@ def index(tab: str = 'design'):
         runner.sync()
         if e.value == 'Database':
             database.refresh()   # the basis set may have changed on the Design tab
+        if e.value == 'Spectral series':
+            series.refresh()     # reference basis set and components come from the Design tab
     tabs.on_value_change(tab_changed)
 
     with ui.footer().classes('items-center q-px-md').style('height: 28px; border-top: 1px solid var(--border); font-size: 11px'):

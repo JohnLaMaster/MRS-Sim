@@ -115,8 +115,11 @@ class AppState:
         self.path: Path | None = None
         self.cfg: dict = {}
         self.copula: dict = {}       # label -> spec of the loaded copula JSON
-        self.dark = True
-        self.accent = 'Logo blue'
+        from . import prefs
+        saved = prefs.load()        # the theme last chosen on this computer
+        self.dark = saved['dark']
+        from .theme import ACCENTS
+        self.accent = saved['accent'] if saved['accent'] in ACCENTS else prefs.DEFAULTS['accent']
         start = CONFIG_DIR / 'cows_withMM_ALL.json'
         self.load(start if start.exists() else CONFIG_DIR / 'config_template.json')
 

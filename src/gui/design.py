@@ -12,6 +12,7 @@ from scipy import stats
 from .. import engine
 from ..distributions import CUSTOM, default_spec, resolve
 from .. import signal_model as sm
+from .. import ties as tie_mod
 from . import theme
 from .state import (BASIS_DIR, CONFIG_DIR, REPORT_MAIN, REPORT_MORE, REPO, basis_info, is_mm, labels_for,
                     list_basis_sets)
@@ -28,10 +29,17 @@ with open(CONFIG_DIR / 'config_template.json') as _f:
 TEMPLATE_CRLB = {'ppm_range': [0.2, 4.2], 'spline': 'bspline', 'knot_spacing': 0.4,
                  'include': ['amp', 'd', 'g', 'fshift', 'phi0', 'phi1', 'beta'], 'chunk_size': 8}
 
+# per-transient artifacts (Transients panel): config flag, switch label; ranges in config['parameters'][flag]
+COIL_OPTIONS = [('coil_sens', 'Sensitivity'), ('coil_fshift', 'Frequency drift'), ('coil_phi0', 'Zero-order phase drift'),
+                ('coil_phi1', 'First-order phase drift')]
+SNR_COMBO = {'combined': 'Coil-combined spectrum', 'transient': 'Each transient'}
+
+APODIZE_DEFAULT = 4.0   # 1/s, the physics model's default
+
 # name, flag in config, short description
 ARTIFACTS = [
     ('Noise', 'noise', 'complex Gaussian'),
-    ('Baseline', 'baseline', 'baseline_cfg'),
+    ('Spectral baseline', 'baseline', 'baseline_cfg'),
     ('Residual water', 'reswater', 'resWater_cfg'),
     ('Line broadening', 'broadening', 'Voigt'),
     ('Zero-order phase', 'phi0', 'φ0'),
@@ -119,6 +127,19 @@ def _median(spec):
         return 0.0
 
 
+def _spec_extent(spec):
+    """Largest |value| a spec is likely to give (fixed value, uniform bounds, else loc + 2 scale)."""
+    name, kw = next(iter(spec.items()))
+    if name == 'fixed':
+        return abs(float(kw))
+    if name == 'uniform':
+        lo = float(kw.get('loc', 0.0))
+        return max(abs(lo), abs(lo + float(kw.get('scale', 1.0))))
+    if 'loc' in kw or 'scale' in kw:
+        return abs(float(kw.get('loc', 0.0))) + 2 * abs(float(kw.get('scale', 0.0)))
+    return abs(_median(spec))
+
+
 def _real(x):
     """Real channel of one signal ([transients,] re/im, Ns); transients are averaged."""
     x = np.asarray(x)
@@ -148,9 +169,13 @@ class DesignTab:
 
     def refresh(self):
         self.left_body.refresh()
+        self.report_body.refresh()
         self.params_table.refresh()
         self.signal_model.refresh()
         self.artifacts.refresh()
+        self.ties_block.refresh()
+        self.artifact_settings.refresh()
+        self.nuisance_params.refresh()
         self.outputs.refresh()
         self.copula_row.refresh()
         self.signal_model.refresh()
@@ -159,6 +184,30 @@ class DesignTab:
     def left(self):
         with ui.column().classes('panel w-full gap-4'):
             self.left_body()
+        with ui.column().classes('panel w-full gap-3'):
+            self.report_body()
+
+    @ui.refreshable_method
+    def report_body(self):
+        """MRSsynMRS reporting fields (a block of their own, below the basis set and components)."""
+        cfg = self.s.cfg
+        with ui.row().classes('w-full items-baseline justify-between'):
+            ui.label('Sequence & reporting').classes('label-caps')
+            ui.label('MRSsynMRS').style('font-size: 10px; font-weight: 600; color: var(--violet)')
+        rep = cfg.setdefault('report', {})
+
+        def field(key, label, ph):
+            with ui.row().classes('w-full items-center justify-between no-wrap gap-2'):
+                ui.label(label).style('font-size: 12px')
+                ui.input(value=str(rep.get(key, '')), placeholder=ph,
+                         on_change=lambda e, key=key: rep.__setitem__(key, e.value)) \
+                    .props('dense outlined').style('width: 160px')
+        for k, (label, ph) in REPORT_MAIN.items():
+            field(k, label, ph)
+        with ui.expansion('Basis set, RF pulses, gradients, sources…').classes('w-full').props('dense'):
+            for k, (label, ph) in REPORT_MORE.items():
+                field(k, label, ph)
+        ui.label('Editing fields appear once editing can be simulated.').classes('muted').style('font-size: 11px')
 
     @ui.refreshable_method
     def left_body(self):
@@ -204,25 +253,6 @@ class DesignTab:
             bits = [f"{k} {hdr[k]}" for k in ('B0', 'spectralwidth', 'Ns', 'TE', 'vendor', 'centerFreq') if k in hdr]
             ui.label('Basis header: ' + ' · '.join(map(str, bits))).classes('muted').style('font-size: 11px')
 
-        # Reporting fields
-        with ui.row().classes('w-full items-baseline justify-between'):
-            ui.label('Sequence & reporting').classes('label-caps')
-            ui.label('MRSsynMRS').style('font-size: 10px; font-weight: 600; color: var(--violet)')
-        rep = cfg.setdefault('report', {})
-
-        def field(key, label, ph):
-            with ui.row().classes('w-full items-center justify-between no-wrap gap-2'):
-                ui.label(label).style('font-size: 12px')
-                ui.input(value=str(rep.get(key, '')), placeholder=ph,
-                         on_change=lambda e, key=key: rep.__setitem__(key, e.value)) \
-                    .props('dense outlined').style('width: 160px')
-        for k, (label, ph) in REPORT_MAIN.items():
-            field(k, label, ph)
-        with ui.expansion('Basis set, RF pulses, gradients, sources…').classes('w-full').props('dense'):
-            for k, (label, ph) in REPORT_MORE.items():
-                field(k, label, ph)
-        ui.label('Editing fields appear once editing can be simulated.').classes('muted').style('font-size: 11px')
-
         # Components
         comps = info.get('components') or []
         chosen = cfg.setdefault('metabolites', [])
@@ -236,18 +266,21 @@ class DesignTab:
                 cls = 'chip ' + ('chip-on' if on else 'chip-off') + (' chip-mm' if is_mm(c) else '')
                 ui.label(c).classes(cls).on('click', lambda c=c: self.toggle_component(c))
 
-        self.series_panel()
 
     # ------------------------------------------------------------------ center
     def center(self):
         with ui.column().classes('panel w-full gap-3'):
-            with ui.row().classes('w-full items-center justify-between'):
-                ui.label('Parameters').classes('label-caps')
-                self.copula_row()
-            self.params_table()
+            # what is simulated first (model, then the switches that shape it), then the parameter values
             self.signal_model()
             ui.label('Artifacts & components').classes('label-caps q-mt-sm')
             self.artifacts()
+            with ui.row().classes('w-full items-center justify-between q-mt-sm'):
+                ui.label('Parameters').classes('label-caps')
+                self.copula_row()
+            self.params_table()
+            self.ties_block()
+            self.artifact_settings()
+            self.nuisance_params()
             self.outputs()
 
     @ui.refreshable_method
@@ -430,8 +463,12 @@ class DesignTab:
                 if on and n_db:
                     ui.label(f'{n_db} of {len(labels)} from the database').classes('mono') \
                         .style('font-size: 11px; color: var(--accent)')
+                n_tied = sum(bool(self.tied_by(l)) for l in labels)
+                if on and n_tied:
+                    ui.label(f'{n_tied} of {len(labels)} set by ties (Combined metabolites)').classes('mono') \
+                        .style('font-size: 11px; color: var(--accent)')
             with ui.element('td').style('text-align: right'):
-                ui.label(UNITS[fam]).classes('muted')
+                self.unit_cell(fam, labels if on else [])
         if self.expanded[fam]:
             for m, l in zip(mets, labels):
                 self.row(l, m, fam, child=True)
@@ -451,6 +488,9 @@ class DesignTab:
             with ui.element('td'):
                 if not on:
                     ui.label('0 · component off').classes('mono muted')
+                elif self.tied_by(label):
+                    ui.label(f'set by the tie {self.tied_by(label)} (Combined metabolites)').classes('mono') \
+                        .style('font-size: 11px; color: var(--accent)')
                 elif src in ('Distribution', 'Fixed'):
                     self.spec_editor([label])
                     p = (self.s.cfg['sampling'].get('provenance') or {}).get(label)
@@ -469,7 +509,41 @@ class DesignTab:
                 else:
                     ui.label('database range').classes('mono muted')
             with ui.element('td').style('text-align: right'):
-                ui.label(UNITS.get(fam, '')).classes('muted')
+                if child and fam in engine.FSHIFT_FAMILIES:
+                    ui.label(self.fshift_unit(fam)).classes('muted')
+                else:
+                    self.unit_cell(fam, [label] if on else [])
+
+    def tied_by(self, label):
+        """Name of the tie that overwrites this amplitude, line width or shift, if any."""
+        sampling = self.s.cfg['sampling']
+        for t in engine.copula_ties(sampling.get('copula')) + (sampling.get('ties') or []):
+            members = t.get('members') or []
+            if len(members) < 2:
+                continue
+            followers = members[1:]
+            if label in {f'{m}_ampl' for m in (members if tie_mod.mode_of(t) == 'split' else followers)}:
+                return t.get('name')
+            for fam in ('lorentzLB', 'freqShift'):
+                if t.get(f'tie_{fam}') and label in {f'{m}_{fam}' for m in followers}:
+                    return t.get('name')
+        return None
+
+    def unit_cell(self, fam, labels):
+        """The unit; line and global shifts get a Hz / ppm choice for their distributions and fixed values
+        (copula draws are always Hz)."""
+        if fam not in engine.FSHIFT_FAMILIES:
+            ui.label(UNITS.get(fam, '')).classes('muted')
+            return
+        unit = self.fshift_unit(fam)
+        with ui.column().classes('items-end gap-0'):
+            ui.toggle(['Hz', 'ppm'], value=unit, on_change=lambda e: self.set_fshift_unit(fam, e.value)) \
+                .props('dense no-caps unelevated toggle-color=primary').classes('src-toggle').mark(f'unit-{fam}') \
+                .tooltip('Unit of the distribution and fixed values. Copula draws are always in Hz.')
+            ov = self.s.overrides
+            ext = [_spec_extent(ov[l]) for l in labels if l in ov]
+            if ext:
+                self.unit_hint(unit, max(ext))
 
     def source_toggle(self, labels, current):
         opts = ['Copula', 'Distribution', 'Fixed'] if all(l in self.s.copula for l in labels) \
@@ -545,6 +619,11 @@ class DesignTab:
             return int(c.get('num_coils', 1) or 1) > 1
         return bool(c.get(flag, False))
 
+    def set_coil_option(self, key, value):
+        self.s.cfg[key] = bool(value)
+        self.artifact_settings.refresh()  # shows / hides the option's range
+        self.signal_model.refresh()
+
     def toggle_artifact(self, flag):
         c = self.s.cfg
         if flag == 'transients':
@@ -555,10 +634,14 @@ class DesignTab:
                 c['baseline_cfg'] = copy.deepcopy(TEMPLATE['baseline_cfg'])
             if flag == 'reswater' and c[flag] and not c.get('resWater_cfg'):
                 c['resWater_cfg'] = copy.deepcopy(TEMPLATE['resWater_cfg'])
+            if flag == 'apodize' and c[flag]:
+                c['apodize'] = APODIZE_DEFAULT
             if flag == 'zero_fill' and c[flag]:
                 c['zero_fill'] = int(c.get('spectrum_length', 2048)) * 2
         self.artifacts.refresh()
         self.params_table.refresh()
+        self.artifact_settings.refresh()
+        self.nuisance_params.refresh()
         self.signal_model.refresh()
 
     @ui.refreshable_method
@@ -573,43 +656,301 @@ class DesignTab:
                         ui.label(name).style('font-weight: 500')
                         ui.label(sub).classes('muted').style('font-size: 10px')
 
-        def panel(title, key, body):
-            with ui.column().classes('raised w-full gap-2').style('padding: 14px'):
-                with ui.row().classes('w-full items-baseline justify-between'):
-                    ui.label(title).classes('font-semibold')
-                    ui.label(key).classes('mono muted')
-                body()
-
-        if self._is_on('baseline'):
-            panel('Baseline', 'baseline_cfg', lambda: dict_editor(c['baseline_cfg']))
-        if self._is_on('reswater'):
-            panel('Residual water', 'resWater_cfg', lambda: dict_editor(c['resWater_cfg']))
-        if self._is_on('transients'):
-            def tr():
-                with ui.row().classes('items-center gap-4'):
-                    ui.number('Transients (coils or averages)', value=c.get('num_coils', 8), format='%.0f', min=2,
-                              on_change=lambda e: (c.__setitem__('num_coils', int(e.value or 2)), self.signal_model.refresh())).props('dense outlined')
-                    ui.select(['both', 'coil', 'combined'], value=c.get('snr_combo', 'both'), label='SNR applies to',
-                              on_change=lambda e: c.__setitem__('snr_combo', e.value)).props('dense outlined').style('width: 160px')
-                    for k, lab in (('coil_sens', 'Sensitivity'), ('coil_fshift', 'Frequency drift'), ('coil_phi0', 'Phase drift')):
-                        ui.switch(lab, value=bool(c.get(k)), on_change=lambda e, k=k: (c.__setitem__(k, e.value), self.signal_model.refresh())).props('dense')
-            panel('Transients', 'num_coils · coil_*', tr)
+    @ui.refreshable_method
+    def artifact_settings(self):
+        """Settings of the switched-on artifacts, in the order they are applied (Parameters section, below
+        the table; the spectral baseline and residual water follow)."""
+        c = self.s.cfg
+        panel, captioned = self._panel, self._captioned
         if self._is_on('broadening'):
-            panel('Line broadening', 'lineshape', lambda: ui.select(['voigt', 'lorentzian', 'gaussian'],
-                  value=c.get('lineshape', 'voigt'), on_change=lambda e: (c.__setitem__('lineshape', e.value), self.signal_model.refresh()))
-                  .props('dense outlined').style('width: 180px'))
-        for flag, title, keys in (('eddy', 'Eddy currents', ('eddyCurrents_A', 'eddyCurrents_tc')),
-                                  ('b0', 'B0 inhomogeneity', ('b0', 'b0_dir'))):
+            def lb():
+                with captioned('Line shape'):
+                    ui.select(['voigt', 'lorentzian', 'gaussian'], value=c.get('lineshape', 'voigt'),
+                              on_change=lambda e: (c.__setitem__('lineshape', e.value), self.signal_model.refresh())) \
+                        .props('dense outlined').style('width: 180px')
+            panel('Line broadening', 'lineshape', lb)
+        params = c.setdefault('parameters', {})
+        for flag, title, keys, labels, units in (
+                ('eddy', 'Eddy currents', ('eddyCurrents_A', 'eddyCurrents_tc'),
+                 {'eddyCurrents_A': 'Amplitude (A)', 'eddyCurrents_tc': 'Time constant (tc)'},
+                 {'eddyCurrents_A': 'Hz', 'eddyCurrents_tc': 's'}),
+                ('b0', 'B0 inhomogeneity', ('b0', 'b0_dir'), None, None)):
             if self._is_on(flag):
-                params = c.setdefault('parameters', {})
                 for k in keys:
                     params.setdefault(k, copy.deepcopy(TEMPLATE['parameters'].get(k, [0, 1])))
                 sub = {k: params[k] for k in keys}
-                panel(title, 'parameters: ' + ', '.join(keys),
-                      lambda sub=sub, params=params: dict_editor(sub, on_change=lambda: params.update(sub)))
+                shown = 'A, tc' if flag == 'eddy' else ', '.join(keys)
+                panel(title, 'parameters: ' + shown,
+                      lambda sub=sub, labels=labels, units=units: dict_editor(
+                          sub, on_change=lambda sub=sub: params.update(sub), labels=labels, units=units))
+        if self._is_on('transients'):
+            panel('Transients', 'num_coils · coil_*', self.transients_body)
+        if self._is_on('apodize'):
+            def apod():
+                with captioned('Decay rate T_L'):
+                    ui.number(value=self._apod_rate(), format='%.4g', min=0, suffix='1/s',
+                              on_change=lambda e: e.value is not None and c.__setitem__('apodize', float(e.value))) \
+                        .props('dense outlined').style('width: 180px').mark('apodize-rate')
+                ui.label('Multiplies the FID by exp(−t · T_L).').classes('muted').style('font-size: 11px')
+            panel('Apodization', 'apodize', apod)
         if self._is_on('zero_fill'):
-            panel('Zero filling', 'zero_fill', lambda: ui.number('Total points', value=c.get('zero_fill'), format='%.0f',
-                  on_change=lambda e: (c.__setitem__('zero_fill', int(e.value or 0)), self.signal_model.refresh())).props('dense outlined'))
+            def zf():
+                with captioned('Total points'):
+                    ui.number(value=c.get('zero_fill'), format='%.0f',
+                              on_change=lambda e: (c.__setitem__('zero_fill', int(e.value or 0)), self.signal_model.refresh())) \
+                        .props('dense outlined').style('width: 180px')
+            panel('Zero filling', 'zero_fill', zf)
+
+    def transients_body(self):
+        c = self.s.cfg
+        params = c.setdefault('parameters', {})
+        captioned = self._captioned
+        with ui.row().classes('items-end gap-4'):
+            with captioned('Transients (coils or averages)'):
+                ui.number(value=c.get('num_coils', 8), format='%.0f', min=2,
+                          on_change=lambda e: (c.__setitem__('num_coils', int(e.value or 2)), self.signal_model.refresh())) \
+                    .props('dense outlined').style('width: 180px')
+            with captioned('SNR is defined for'):
+                cur = 'transient' if c.get('snr_combo') == 'transient' else 'combined'
+                ui.select(SNR_COMBO, value=cur, on_change=lambda e: c.__setitem__('snr_combo', e.value)) \
+                    .props('dense outlined').style('width: 240px').mark('snr-combo') \
+                    .tooltip('Coil-combined: the SNR parameter is the SNR after combining the transients; each one '
+                             'gets SNR/√N. Each transient: the SNR parameter is per transient and the combined SNR '
+                             'is about √N higher.')
+            for k, lab in COIL_OPTIONS:
+                ui.switch(lab, value=bool(c.get(k)), on_change=lambda e, k=k: self.set_coil_option(k, e.value)) \
+                    .props('dense').style('padding-bottom: 6px').mark(f'coil-{k}')
+        on = [k for k, _ in COIL_OPTIONS if c.get(k)]
+        if not on:
+            return
+        # sampling ranges ([low, high]) of the options that are switched on
+        for k in on:
+            params.setdefault(k, copy.deepcopy(TEMPLATE['parameters'].get(k, engine.COIL_PHI1_DEFAULT
+                                                                           if k == 'coil_phi1' else [0, 1])))
+        sub = {k: params[k] for k in on}
+        unit = self.fshift_unit('coil_fshift')
+        dict_editor(sub, on_change=lambda: (params.update(sub), self.coil_hint.refresh()),
+                    units={'coil_fshift': unit, 'coil_phi0': '°', 'coil_phi1': '°/ppm'})
+        if 'coil_fshift' in on:
+            with ui.row().classes('items-end gap-4'):
+                with captioned('Frequency drift unit'):
+                    ui.toggle(['Hz', 'ppm'], value=unit, on_change=lambda e: self.set_fshift_unit('coil_fshift', e.value)) \
+                        .props('dense no-caps unelevated toggle-color=primary').classes('src-toggle').mark('unit-coil_fshift')
+                self.coil_hint()
+
+    @ui.refreshable_method
+    def coil_hint(self):
+        rng = (self.s.cfg.get('parameters') or {}).get('coil_fshift')
+        if rng is not None:
+            self.unit_hint(self.fshift_unit('coil_fshift'), max(abs(float(v)) for v in rng))
+
+    # ------------------------------------------------------------------ frequency-shift units
+    def fshift_unit(self, fam):
+        return engine.fshift_unit(self.s.cfg, fam, (self.s.cfg.get('parameters') or {}).get(
+            engine.FSHIFT_FAMILIES[fam][0]) if fam == 'coil_fshift' else None)
+
+    def set_fshift_unit(self, fam, unit):
+        self.s.cfg.setdefault('fshift_units', {})[fam] = unit
+        if fam == 'coil_fshift':
+            self.artifact_settings.refresh()
+        else:
+            self.params_table.refresh()
+
+    @staticmethod
+    def unit_hint(unit, extent):
+        """Line and drift shifts are rarely above 0.1 ppm: flag values that look like the other unit."""
+        if unit == 'ppm' and extent > engine.FSHIFT_PPM_MAX:
+            msg = f'values above {engine.FSHIFT_PPM_MAX:g} ppm are unusual: are these Hz?'
+        elif unit == 'Hz' and 0 < extent <= engine.FSHIFT_PPM_MAX:
+            msg = f'values of {engine.FSHIFT_PPM_MAX:g} Hz or less are tiny: are these ppm?'
+        else:
+            return
+        ui.label(msg).style('font-size: 11px; color: var(--amber)')
+
+    def _apod_rate(self):
+        """The apodization rate (1/s); a bare True (older configs) behaves as 1/s in the physics model."""
+        v = self.s.cfg.get('apodize')
+        return float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) else 1.0
+
+    @staticmethod
+    def _captioned(caption):
+        """A caption above an entry box (Quasar's floating labels sit on top of the value in dense boxes)."""
+        col = ui.column().classes('gap-1')   # the same spacing as dict_editor's captions
+        with col:
+            ui.label(caption).classes('muted').style('font-size: 11px')
+        return col
+
+    @staticmethod
+    def _panel(title, key, body):
+        with ui.column().classes('raised w-full gap-2').style('padding: 14px'):
+            with ui.row().classes('w-full items-baseline justify-between'):
+                ui.label(title).classes('font-semibold')
+                ui.label(key).classes('mono muted')
+            body()
+
+    # ------------------------------------------------------------------ metabolite ties
+    @ui.refreshable_method
+    def ties_block(self):
+        """Combined metabolites: Glx = Glu + Gln, NAA + NAAG, ... sampled together (see src/ties.py)."""
+        c = self.s.cfg
+        ties = c['sampling'].setdefault('ties', [])
+        mets = c.get('metabolites', [])
+        low = {m.lower(): m for m in mets}
+        cop_ties = engine.copula_ties(c['sampling'].get('copula'))
+        if not (ties or cop_ties or len(mets) > 1):
+            return
+        with ui.column().classes('raised w-full gap-2').style('padding: 14px'):
+            with ui.row().classes('w-full items-center justify-between'):
+                ui.label('Combined metabolites').classes('font-semibold')
+                with ui.button('+ Add', icon='link').props('flat dense no-caps').mark('tie-add'):
+                    with ui.menu():
+                        taken = {t.get('name') for t in ties}
+                        for name, members in tie_mod.PRESETS.items():
+                            have = [low.get(m.lower()) for m in members]
+                            if all(have) and name not in taken:
+                                ui.menu_item(f'{name} ({" + ".join(have)})',
+                                             on_click=lambda n=name, h=have: self.add_tie(n, h)).mark(f'tie-preset-{name}')
+                        ui.menu_item('Custom…', on_click=lambda: self.add_tie(None, mets[:2]))
+            if cop_ties:
+                ui.label('Tied before the copula was fitted: ' + ', '.join(
+                    f"{t.get('name')} ({' + '.join(t['members'])}, {tie_mod.mode_of(t)})" for t in cop_ties)
+                    + '. The copula samples their totals and fractions; a tie below with the same name is ignored.') \
+                    .classes('muted').style('font-size: 11px')
+            if not ties:
+                ui.label('None. Tied metabolites are sampled together: by default a total (e.g. Glx) that is split '
+                         'between the members; or as a ratio to the first member.').classes('muted').style('font-size: 11px')
+            for i, t in enumerate(ties):
+                self.tie_row(i, t, mets)
+
+    def tie_row(self, i, t, mets):
+        captioned = self._captioned
+        mode = tie_mod.mode_of(t)
+        with ui.column().classes('w-full gap-2').style('border-top: 1px solid var(--border); padding-top: 8px') \
+                .mark(f'tie-{i}'):
+            with ui.row().classes('w-full items-end gap-4'):
+                with captioned('Name'):
+                    ui.input(value=t.get('name', ''), on_change=lambda e: t.__setitem__('name', e.value)) \
+                        .props('dense outlined').style('width: 90px')
+                with captioned('Members (the first leads)'):
+                    ui.select(mets, value=list(t['members']), multiple=True,
+                              on_change=lambda e: self.set_tie_members(t, e.value)) \
+                        .props('dense outlined use-chips').style('min-width: 220px')
+                with captioned('Sampled as'):
+                    ui.toggle({'split': 'Total & split', 'ratio': 'Ratio'}, value=mode,
+                              on_change=lambda e: self.set_tie_mode(t, e.value)) \
+                        .props('dense no-caps unelevated toggle-color=primary').classes('src-toggle')
+                ui.switch('Same Lorentzian LB', value=bool(t.get('tie_lorentzLB')),
+                          on_change=lambda e: self.set_tie_flag(t, 'tie_lorentzLB', e.value)).props('dense').style('padding-bottom: 6px')
+                ui.switch('Same line shift', value=bool(t.get('tie_freqShift')),
+                          on_change=lambda e: self.set_tie_flag(t, 'tie_freqShift', e.value)).props('dense').style('padding-bottom: 6px')
+                ui.space()
+                ui.button(icon='close', on_click=lambda: self.remove_tie(i)).props('flat dense round size=sm')
+            lead, followers = t['members'][0], t['members'][1:]
+            with ui.row().classes('w-full items-start gap-6'):
+                if mode == 'split':
+                    with captioned(f"Total {t.get('name') or ''} [a.u.]"):
+                        self.mini_spec(t, 'total')
+                    for m in followers:
+                        with captioned(f'Fraction {m} (0–1)'):
+                            self.mini_spec(t.setdefault('fractions', {}), m)
+                    if followers:
+                        ui.label(f'{lead} gets the rest').classes('muted').style('font-size: 11px; padding-bottom: 8px') \
+                            .classes('self-end')
+                else:
+                    for m in followers:
+                        with captioned(f'Ratio {m} / {lead}'):
+                            self.mini_spec(t.setdefault('ratios', {}), m)
+                    ui.label(f'{lead} keeps its own amplitude row above').classes('muted self-end') \
+                        .style('font-size: 11px; padding-bottom: 8px')
+
+    def mini_spec(self, holder, key):
+        """A spec editor (distribution + its parameters) for holder[key]."""
+        spec = holder.setdefault(key, {'uniform': {'loc': 0.0, 'scale': 1.0}})
+        name = next(iter(spec))
+        with ui.row().classes('items-center gap-x-2 gap-y-1 no-wrap'):
+            opts = ['fixed'] + DISTS
+            ui.select(opts, value=name, on_change=lambda e: self.change_mini_spec(holder, key, e.value)) \
+                .props('dense outlined options-dense').style('width: 120px')
+            if name == 'fixed':
+                ui.number(value=float(spec['fixed']), format='%.4g',
+                          on_change=lambda e: e.value is not None and holder.__setitem__(key, {'fixed': float(e.value)})) \
+                    .props('dense outlined').style('width: 84px')
+                return
+            for lab, k, val in _spec_fields(spec):
+                with ui.row().classes('items-center gap-1 no-wrap'):
+                    ui.label(lab).classes('muted').style('font-size: 11px')
+                    ui.number(value=round(float(val), 6), format='%.4g',
+                              on_change=lambda e, k=k: e.value is not None and _spec_set(holder[key], k, float(e.value))) \
+                        .props('dense outlined').style('width: 76px')
+
+    def change_mini_spec(self, holder, key, name):
+        old = holder.get(key) or {}
+        like = float(old['fixed']) if 'fixed' in old else _median(old)
+        if name == 'fixed':
+            holder[key] = {'fixed': round(like, 6)}
+        elif name == 'uniform':
+            holder[key] = {'uniform': {'loc': like - abs(like) * 0.2, 'scale': max(abs(like) * 0.4, 1e-3)}}
+        else:
+            holder[key] = _default_spec(name, like)
+        self.ties_block.refresh()
+
+    def _amp_median(self, met):
+        label = f'{met}_ampl'
+        spec = self.s.overrides.get(label) or self.s.copula.get(label)
+        if spec:
+            return float(spec['fixed']) if 'fixed' in spec else _median(spec)
+        rng = TEMPLATE['parameters'].get(met.lower())
+        return float(np.mean(rng)) if isinstance(rng, list) else 1.0
+
+    def _tie_defaults(self, t):
+        """Specs around the members' current amplitudes: uniform ±20 % (total, ratios), ±0.1 (fractions)."""
+        med = [max(self._amp_median(m), 1e-6) for m in t['members']]
+        total = sum(med)
+        t['total'] = {'uniform': {'loc': round(0.8 * total, 4), 'scale': round(0.4 * total, 4)}}
+        t['fractions'] = {m: {'uniform': {'loc': round(max(0.0, f - 0.1), 4),
+                                          'scale': round(min(1.0, f + 0.1) - max(0.0, f - 0.1), 4)}}
+                          for m, f in zip(t['members'][1:], [x / total for x in med[1:]])}
+        t['ratios'] = {m: {'uniform': {'loc': round(0.8 * r, 4), 'scale': round(0.4 * r, 4)}}
+                       for m, r in zip(t['members'][1:], [x / med[0] for x in med[1:]])}
+
+    def add_tie(self, name, members):
+        ties = self.s.cfg['sampling'].setdefault('ties', [])
+        t = {'name': name or f'tie{len(ties) + 1}', 'members': list(members), 'mode': 'split',
+             'tie_lorentzLB': False, 'tie_freqShift': False}
+        self._tie_defaults(t)
+        ties.append(t)
+        self._ties_changed()
+
+    def set_tie_members(self, t, members):
+        if members:
+            t['members'] = list(members)
+            self._tie_defaults(t)
+        self._ties_changed()
+
+    def set_tie_mode(self, t, mode):
+        t['mode'] = mode
+        self._ties_changed()
+
+    def remove_tie(self, i):
+        self.s.cfg['sampling']['ties'].pop(i)
+        self._ties_changed()
+
+    def set_tie_flag(self, t, key, value):
+        t[key] = bool(value)
+        self.params_table.refresh()
+
+    def _ties_changed(self):
+        self.ties_block.refresh()
+        self.params_table.refresh()   # tied rows say so
+
+    @ui.refreshable_method
+    def nuisance_params(self):
+        """Spectral baseline and residual water settings (last in the Parameters section)."""
+        c = self.s.cfg
+        if self._is_on('baseline'):
+            self._panel('Spectral baseline', 'baseline_cfg', lambda: dict_editor(c['baseline_cfg']))
+        if self._is_on('reswater'):
+            self._panel('Residual water', 'resWater_cfg', lambda: dict_editor(c['resWater_cfg']))
 
     @ui.refreshable_method
     def outputs(self):
@@ -709,83 +1050,6 @@ class DesignTab:
         except ValueError:
             pass
 
-    # ------------------------------------------------------------------ spectral series
-    def series_panel(self):
-        c = self.s.cfg
-        ser = c.setdefault('series', {'members': [], 'same_baseline': True})
-        ser.setdefault('members', [])
-        with ui.column().classes('w-full gap-2').style('border: 1px dashed var(--border); border-radius: 9px; padding: 12px') as box:
-            with ui.row().classes('w-full items-center justify-between'):
-                ui.label('Spectral series').classes('font-semibold')
-                ui.label('Beta').classes('badge-planned')
-            ui.label('This config is the series reference. Every sampled draw is simulated again with each basis '
-                     'set below (multi-TE, flip angle, …): concentrations, line widths, shifts, phases and SNR are '
-                     'shared.').classes('muted').style('font-size: 12px')
-            ref_te = c.get('TE')
-            ui.label(f"reference · {Path(c.get('PM_basis_set') or '').name} · TE {ref_te} ms").classes('mono') \
-                .style('font-size: 11px')
-            chosen = {m.lower() for m in c.get('metabolites', [])}
-            for i, m in enumerate(ser['members']):
-                info = basis_info(m['PM_basis_set'])
-                comps = {x.lower() for x in info.get('components', [])}
-                missing = sorted(chosen - comps)
-                te = info.get('header', {}).get('TE')
-                with ui.column().classes('w-full gap-0 raised').style('padding: 6px 8px'):
-                    with ui.row().classes('w-full items-center no-wrap gap-2'):
-                        ui.input(value=m.get('label', ''), on_change=lambda e, m=m: m.__setitem__('label', e.value)) \
-                            .props('dense borderless').classes('mono').style('width: 72px; font-weight: 600')
-                        opts = list_basis_sets()
-                        if m['PM_basis_set'] not in opts:
-                            opts.append(m['PM_basis_set'])
-                        ui.select(opts, value=m['PM_basis_set'], with_input=True,
-                                  on_change=lambda e, m=m: self.set_member_basis(m, e.value)) \
-                            .props('dense borderless options-dense').classes('mono').style('flex: 1; min-width: 0; font-size: 11px')
-                        ui.button(icon='close', on_click=lambda i=i: self.remove_member(i)).props('flat dense round size=sm')
-                    detail = f'TE {te} ms' if te is not None else 'TE unknown'
-                    if missing:
-                        ui.label(f'{detail} · missing {", ".join(missing[:6])}' + (' …' if len(missing) > 6 else '')) \
-                            .style('font-size: 11px; color: var(--amber)')
-                    else:
-                        ui.label(f'{detail} · all {len(chosen)} components present').classes('muted').style('font-size: 11px')
-            ui.switch('Same baseline, residual water and noise draws across the series',
-                      value=bool(ser.get('same_baseline', True)),
-                      on_change=lambda e: ser.__setitem__('same_baseline', e.value)).props('dense')
-            ui.button('+ Add basis set to series', on_click=self.add_member).props('outline dense') \
-                .style('border-style: dashed')
-            ui.label('…or drop a basis set (.mat) here. Output: <dataset>/series/<label>/ and series.json.') \
-                .classes('muted').style('font-size: 11px')
-        drop_target(box, 'basis', self.members_dropped)
-
-    def _new_member(self, relpath):
-        ser = self.s.cfg['series']
-        te = basis_info(relpath).get('header', {}).get('TE')
-        label = f'TE{te:g}' if isinstance(te, (int, float)) else f'member{len(ser["members"]) + 1}'
-        taken = {m.get('label') for m in ser['members']}
-        base, k = label, 2
-        while label in taken:
-            label, k = f'{base}_{k}', k + 1
-        ser['members'].append({'label': label, 'PM_basis_set': relpath})
-
-    def add_member(self):
-        opts = [b for b in list_basis_sets() if b != self.s.cfg.get('PM_basis_set')]
-        self._new_member(opts[0] if opts else self.s.cfg.get('PM_basis_set'))
-        self.refresh()
-
-    def members_dropped(self, paths):
-        for p in paths:
-            basis_info.cache_clear()
-            self._new_member(Path(p).relative_to(BASIS_DIR).as_posix())
-        self.refresh()
-
-    def set_member_basis(self, m, relpath):
-        if relpath:
-            m['PM_basis_set'] = relpath
-            self.refresh()
-
-    def remove_member(self, i):
-        self.s.cfg['series']['members'].pop(i)
-        self.refresh()
-
     def basis_dropped(self, paths):
         if not paths:
             return
@@ -820,4 +1084,5 @@ class DesignTab:
             mets.sort(key=lambda m: order.index(m.lower()) if m.lower() in order else 999)
         self.left_body.refresh()
         self.params_table.refresh()
+        self.ties_block.refresh()
         self.signal_model.refresh()

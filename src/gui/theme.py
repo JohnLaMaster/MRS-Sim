@@ -59,6 +59,9 @@ body {{ background: var(--bg); color: var(--text); font-family: Inter, system-ui
 .ptable tr.child td {{ background: color-mix(in srgb, var(--raised) 55%, transparent); }}
 .ptable tr.off td {{ opacity: .55; }}
 .q-field--dense .q-field__control, .q-field--dense .q-field__marginal {{ height: 30px; }}
+/* dense selects the same height as dense inputs (Quasar gives the select's native area 40px) */
+.q-field--dense.q-select:not(.q-select--with-chips) .q-field__control {{ min-height: 30px; }}
+.q-field--dense.q-select:not(.q-select--with-chips) .q-field__native {{ min-height: 30px; padding-top: 0; padding-bottom: 0; }}
 .q-field__native, .q-field__input {{ font-family: 'JetBrains Mono', monospace; font-size: 12px; }}
 .q-btn {{ text-transform: none; font-weight: 600; }}
 .q-btn.btn-run {{ background: var(--amber) !important; color: #1A1206 !important; }}

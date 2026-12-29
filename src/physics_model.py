@@ -124,6 +124,7 @@ class PhysicsModel(nn.Module):
                    b0: bool=False,
                    coil_fshift: bool=False,
                    coil_phi0: bool=False,
+                   coil_phi1: bool=False,
                    coil_sens: bool=False,
                    cropRange: list=[0,5],
                    difference_editing: list=False, 
@@ -293,6 +294,7 @@ class PhysicsModel(nn.Module):
         names.append('coil_sens'),          mult.append(num_coils)
         names.append('coil_fshift'),        mult.append(num_coils)
         names.append('coil_phi0'),          mult.append(num_coils)
+        names.append('coil_phi1'),          mult.append(num_coils) # JTL 29.12.26
         names.append('temperature'),        mult.append(1)
         for n, m in zip(names, mult): 
             for _ in range(m): header.append(n)
@@ -341,6 +343,8 @@ class PhysicsModel(nn.Module):
         ind.append(tuple(int(cnt(1)) for _ in torch.arange(0,num_coils)))
         # Zero-Order phase unalignment
         ind.append(tuple(int(cnt(1)) for _ in torch.arange(0,num_coils)))
+        # First-Order phase unalignment
+        ind.append(tuple(int(cnt(1)) for _ in torch.arange(0,num_coils)))
 
         # ind.append(cnt(1)) # Temperature
 
@@ -366,6 +370,7 @@ class PhysicsModel(nn.Module):
         dct.update({'Coil_Sens':   torch.empty(1)})
         dct.update({'Coil_fShift': torch.empty(1)})
         dct.update({'Coil_Phi0':   torch.empty(1)})
+        dct.update({'Coil_Phi1':   torch.empty(1)})
         # dct.update({'Temperature': torch.empty(1)}) # Not implemented yet, but on the TODO list
         dct.update({'Metabolites': torch.empty(1), 
                     'Parameters':  torch.empty(1), 
@@ -758,15 +763,24 @@ class PhysicsModel(nn.Module):
         t = t.t() if t.shape[-1]==1 else t
         for _ in range(fid.ndim - t.ndim): t = t.unsqueeze(0)
         
-        return complex_exp(fid, f_shift.mul(t))
+        # JTL 29.12.26: f_shift is in Hz. exp(i*f_shift*t) treated it as an 
+        # angular frequency (rad/s), so a 10 Hz drift only moved the peak by 
+        # 10/2pi = 1.6 Hz (checked numerically). The engine converts ppm 
+        # values to Hz before they arrive here (config: fshift_units).
+        # return complex_exp(fid, f_shift.mul(t))
+        return complex_exp(fid, f_shift.mul(t).mul(2*PI))
 
 
     def coil_phi0_drift(self,
                         fid: torch.Tensor,
                         phi0: torch.Tensor,
                        ) -> torch.Tensor:
-        # Convert phi0 from ppm to Hz
-        phi0 = (self.ppm_ref + phi0) * self.carrier_frequency
+        # JTL 29.12.26: phi0 is a zero-order phase in degrees, just like 
+        # zero_order_phase(). The ppm-to-Hz conversion below was copied from 
+        # frequency_shift() (ced68c0) and turned e.g. 10 degrees into 
+        # (ppm_ref + 10) * carrier_frequency = 1603 degrees. 
+        # # Convert phi0 from ppm to Hz
+        # phi0 = (self.ppm_ref + phi0) * self.carrier_frequency
 
         if fid.ndim>4:
             for _ in range(fid.ndim - phi0.ndim - 2): phi0 = phi0.unsqueeze(1)
@@ -777,6 +791,37 @@ class PhysicsModel(nn.Module):
             #     channels, spectra]
             
         return complex_exp(fid, -1*phi0.deg2rad())
+
+
+    def coil_phi1_drift(self,
+                        fid: torch.Tensor,
+                        phi1: torch.Tensor,
+                       ) -> torch.Tensor:
+        '''
+        JTL 29.12.26
+        First-order (linear) phase offsets of the individual transients, in 
+        degrees per ppm relative to ppm_ref, like first_order_phase(). 
+        A linear phase in the frequency domain is a time shift in the time 
+        domain, which would need interpolation, so this is applied in the 
+        frequency domain as well.
+        '''
+        if fid.ndim>4:
+            for _ in range(fid.ndim - phi1.ndim - 2): phi1 = phi1.unsqueeze(1)
+                # => [bS, [[ON/OFF], [noisy/noiseless]], transients_phi]
+                
+        for _ in range(fid.ndim - phi1.ndim): phi1 = phi1.unsqueeze(-1)
+            # => [bS, [[ON/OFF], [noisy/noiseless]], transients_phi, 
+            #     channels, spectra]
+
+        phi1_ref = self.phi1_ref
+        for _ in range(fid.ndim - phi1_ref.ndim): 
+            phi1_ref = phi1_ref.unsqueeze(0)
+
+        # exp(i*phase) is the correction, therefore, exp(-i*phase) adds it
+        return inv_Fourier_Transform(
+                    complex_exp(Fourier_Transform(fid), 
+                                (-1*phi1_ref*phi1.deg2rad()))
+            )
 
 
     def coil_sensitivity(self,
@@ -889,7 +934,12 @@ class PhysicsModel(nn.Module):
         '''
         frequency stability (ppm) = frequency variation (Hz) x 10e6 / Center Frequency (Hz)
         '''
-        param *= self.carrier_frequency * 2 * PI #* 10e6 / 10e6
+        # JTL 29.12.26: not in place. For the global shift, param is a view of 
+        # the params matrix (an integer column index), so *= rewrote the saved 
+        # ground truth from ppm to rad/s (0.1 ppm was saved as 77.4 at 2.89 T; 
+        # checked numerically). The shift itself was and is correct.
+        # param *= self.carrier_frequency * 2 * PI #* 10e6 / 10e6
+        param = param * self.carrier_frequency * 2 * PI
         # param = param.deg2rad()
         # print(param.shape)
         # print('frequency_shift: ',param[:,0])
@@ -906,6 +956,7 @@ class PhysicsModel(nn.Module):
                        zeros: torch.Tensor, # number of coils with no signal
                        transients: torch.Tensor=None,
                        uncorrelated: bool=True,
+                       per_transient: bool=False,
                       ) -> torch.Tensor:
         '''
         SNR formula (MRS): snr_lin = max(real(spectra)) / std_noise 
@@ -942,7 +993,10 @@ class PhysicsModel(nn.Module):
             # active transients per sample, shaped like param ([bS, 1, ...])
             s = torch.zeros_like(param) + int(transients.shape[-1]) - \
                     zeros.reshape(zeros.shape[0], *([1] * (param.ndim - 1)))
-            lin_snr /= s**0.5
+            # JTL 29.12.26: per_transient=True means the SNR parameter is the 
+            # SNR of each transient, so the combined SNR grows with sqrt(N). 
+            # Otherwise it is the SNR of the coil-combined spectrum.
+            if not per_transient: lin_snr /= s**0.5
             for _ in range(fid.ndim-transients.ndim): 
                 transients = transients.unsqueeze(-1)
 
@@ -1399,17 +1453,23 @@ class PhysicsModel(nn.Module):
     
     
     def zero_fill(self,
-                  fidSum: torch.Tensor,
+                  fid: torch.Tensor,
                   fill: int,
                  ) -> torch.Tensor:
         '''
         This function will append the FID with zeros to a final length of fill.
         '''
-        dim = []
-        for i in fidSum.shape: 
-            dim.appned(i)
-        dim.append(fill - fidSum.shape[-1])
-        return fidSum.cat(torch.zeros(dim, dim=-1))
+        # JTL 29.12.26: forward() calls zero_fill(fid=..., fill=...), which 
+        # raised a TypeError (the argument was named fidSum; appned, 
+        # Tensor.cat). 
+        # dim = []
+        # for i in fidSum.shape: 
+        #     dim.appned(i)
+        # dim.append(fill - fidSum.shape[-1])
+        # return fidSum.cat(torch.zeros(dim, dim=-1))
+        dim = list(fid.shape[:-1]) + [int(fill) - fid.shape[-1]]
+        return torch.cat([fid, torch.zeros(dim, dtype=fid.dtype, 
+                                           device=fid.device)], dim=-1)
 
     
     def zero_order_phase(self, 
@@ -1437,10 +1497,12 @@ class PhysicsModel(nn.Module):
                 resample: bool=True,
                 baselines: dict=None, 
                 coil_phi0: bool=False,
+                coil_phi1: bool=False,
                 coil_sens: bool=False,
                 magnitude: bool=True,
                 multicoil: bool=False,
                 # snr_combo: str=False,
+                snr_combo: str='combined', # JTL 29.12.26: 'combined' or 'transient'
                 # snr_metab: str=None, 
                 # wrt_metab: str='cr',
                 zero_fill: int=False,
@@ -1579,7 +1641,8 @@ class PhysicsModel(nn.Module):
                                            param=params[:,self.index['snr']], 
                                            zeros=params[:,self.index['coil_sens']], # num of zeroed out coils
                                            transients=params[:,self.index['coil_snr']],
-                                           uncorrelated=True)
+                                           uncorrelated=True,
+                                           per_transient=(snr_combo=='transient'))
             if snr_filter:
                 std = noise_vec.std(dim=-1, keepdims=True).unsqueeze(1)
                 # for _ in range(noise_vec.ndim - filter_peak_heights.ndim): filter_peak_heights = filter_peak_heights.unsqueeze(1)
@@ -1712,6 +1775,12 @@ class PhysicsModel(nn.Module):
                 #                phi0=params[:,self.index['coil_phi0']])
                 # if not isinstance(cp0, type(None)): fidSum = torch.cat([fidSum,cp0], dim=d)
                 # fidSum = torch.cat([fidSum,cp1[:,4:,...]], dim=d)
+
+            if coil_phi1:
+                assert(multicoil)
+                if gen: print('>>> Coil First-Order Phase Drift')
+                fidSum = self.coil_phi1_drift(fid=fidSum, 
+                               phi1=params[:,self.index['coil_phi1']])
 
         # if snr_combo=='avg' and multicoil>1:
         #     # output.shape: [bS, ON\OFF, [noisy/clean], ~transients~, channels, length]  

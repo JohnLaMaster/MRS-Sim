@@ -33,7 +33,7 @@ def test_all_terms_and_transients():
               r'\Delta f_g + \Delta f_n'):
         assert x in t['1a'], x
     assert r'\mathcal{N}' not in t['1a']               # with transients, noise is added per transient (1b)
-    assert r'\mathrm{sens}_c' in t['1b'] and r'\Delta\phi_c' in t['1b']
+    assert r'\mathrm{sens}_c' in t['1b'] and r'\Delta\phi_{0,c}' in t['1b']
     assert 'zeroFill' in t['1c'] and 'T_L' in t['1c']
     assert not any('Klose' in n for n in m['notes'])
     for e in m['equations']:                            # every line converts to MathML

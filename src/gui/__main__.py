@@ -133,7 +133,7 @@ def main():
         app.on_connect(connected)
         app.on_disconnect(disconnected)
 
-    ui.run(title='MRS-Sim', favicon=str(gui_app.ASSETS / 'favicon.png'), dark=True, reload=False,
+    ui.run(title='MRS-Sim', favicon=str(gui_app.ASSETS / 'favicon.png'), dark=gui_app.STATE.dark, reload=False,
            host=host, port=a.port, native=native, show=show, storage_secret=None,
            window_size=(1500, 950) if native else None)
 

@@ -202,6 +202,7 @@ def sample_from_copula(
     global_param_map: Optional[Mapping[str, str]] = None,
     suffix_to_ind: Optional[Mapping[str, str]] = None,
     seed: Optional[int] = None,
+    virtual=(),
 ):
     """
     Sample all parameters jointly from a Gaussian copula.
@@ -268,6 +269,11 @@ def sample_from_copula(
         Example: ``{"lorentzLB": "d", "freqShift": "f_shifts", "ph0": "phi0"}``
     seed :
         Integer seed passed to ``numpy.random.default_rng`` for reproducibility.
+    virtual :
+        Labels in the JSON that have no column of their own, e.g. the total
+        ``Glx_ampl`` and the fraction ``Gln_frac`` of a metabolite tie that was
+        applied before the copula was fitted. They are sampled with the rest
+        and returned instead of written: ``(params, {label: draws})``.
 
     Returns
     -------
@@ -346,9 +352,12 @@ def sample_from_copula(
             raise ValueError(f"Unknown distribution '{dist_name}' in JSON key '{json_key}'.")
         marginals.append(resolve(dist_name)(**dist_kwargs))
 
-    col_targets = resolve_column_targets(list(dist_db.keys()), ind, name_map=name_map,
-                                         global_param_map=global_param_map,
-                                         suffix_to_ind=suffix_to_ind)
+    virtual = set(virtual or ())
+    real_keys = [k for k in dist_db if k not in virtual]
+    resolved = dict(zip(real_keys, resolve_column_targets(real_keys, ind, name_map=name_map,
+                                                          global_param_map=global_param_map,
+                                                          suffix_to_ind=suffix_to_ind)))
+    col_targets = [resolved.get(k) for k in dist_db]
 
     # ------------------------------------------------------------------
     # The Gaussian copula is parameterized by the correlation matrix of the
@@ -387,8 +396,12 @@ def sample_from_copula(
     # to every column in the group, matching the behaviour in
     # populate_params_from_distributions.
     # ------------------------------------------------------------------
+    extra = {}
     for i, target in enumerate(col_targets):
         x = samples[:, i].astype(np.float32)
+        if target is None:      # a virtual label
+            extra[list(dist_db)[i]] = x
+            continue
 
         if is_torch:
             x_t = torch.as_tensor(x, dtype=out.dtype, device=out.device)
@@ -405,7 +418,7 @@ def sample_from_copula(
             else:
                 out[:, target] = x
 
-    return out
+    return (out, extra) if virtual else out
  
 
 

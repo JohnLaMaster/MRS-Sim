@@ -80,14 +80,20 @@ def _parse(text, like):
     return text
 
 
-def dict_editor(d: dict, columns: int = 5, on_change=None):
-    """Edit every key of a flat config dict (numbers, lists, strings, booleans)."""
+def dict_editor(d: dict, columns: int = 5, on_change=None, labels: dict = None, units: dict = None):
+    """Edit every key of a flat config dict (numbers, lists, strings, booleans).
+
+    labels: display caption per key (default: the key); units: suffix shown in the entry box."""
+    labels, units = labels or {}, units or {}
     with ui.grid(columns=columns).classes('w-full gap-2'):
         for key, val in d.items():
             if isinstance(val, dict):
                 continue
             with ui.column().classes('gap-1'):
-                ui.label(key).classes('mono muted').style('font-size: 11px')
+                if key in labels:
+                    ui.label(labels[key]).classes('muted').style('font-size: 11px')
+                else:
+                    ui.label(key).classes('mono muted').style('font-size: 11px')
                 if isinstance(val, bool):
                     def flip(e, key=key):
                         d[key] = e.value
@@ -99,4 +105,6 @@ def dict_editor(d: dict, columns: int = 5, on_change=None):
                     def set_(e, key=key):
                         d[key] = _parse(e.value, d[key])
                         on_change and on_change()
-                    ui.input(value=text, on_change=set_).props('dense outlined').classes('w-full')
+                    inp = ui.input(value=text, on_change=set_).props('dense outlined').classes('w-full')
+                    if key in units:
+                        inp.props(f'suffix="{units[key]}"')

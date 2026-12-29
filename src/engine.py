@@ -46,6 +46,7 @@ from .aux.sample_from_fitted_dist import resolve_column_targets, sample_from_cop
 from .mainFcns import prepare, simulate
 from .distributions import is_known, resolve
 from .osprey_units import in_mrssim_units, is_line_shift
+from . import ties as tie_mod
 
 __all__ = ['DEFAULT_NAME_MAP', 'SUFFIX_TO_IND', 'GLOBAL_PARAM_MAP', 'runtime_config',
            'build', 'sample_parameters', 'parameter_summary', 'run', 'preview', 'detect_devices']
@@ -58,6 +59,15 @@ DEFAULT_NAME_MAP = {"Cr_SNR": "snr", "SNR": "snr"}
 SUFFIX_TO_IND = {"lorentzLB": "d", "freqShift": "f_shifts", "ph0": "phi0", "ph1": "phi1"}
 GLOBAL_PARAM_MAP = {"g": "gaussLB", "f_shift": "global_freqShift"}
 SPECIAL_KEYS = ('gaussLB_MM',)  # handled here, not by the generic resolver
+
+# Frequency-shift units. "fshift_units": {"freqShift": "Hz", "global_freqShift": "Hz", "coil_fshift": "Hz"}
+# says what the config's values mean; the model works in ppm (line and global shifts) and Hz (coil drifts).
+# Copula draws are always in Hz. Without a unit, ranges in "parameters" are read as ppm when every value is
+# within FSHIFT_PPM_MAX and as Hz otherwise; distributions in "sampling" are read as Hz.
+FSHIFT_FAMILIES = {'freqShift': ('f_shifts', 'ppm'), 'global_freqShift': ('f_shift', 'ppm'),
+                   'coil_fshift': ('coil_fshift', 'Hz')}   # family: ("parameters" key, model unit)
+FSHIFT_PPM_MAX = 0.1
+COIL_PHI1_DEFAULT = [-5.0, 5.0]   # degrees per ppm, per transient
 
 
 def emit(kind, **data):
@@ -93,7 +103,33 @@ def runtime_config(cfg: dict) -> dict:
         cfg.pop('resWater_cfg', None)
     cfg.setdefault('NIfTIMRS', False)
     cfg.setdefault('drop_prob', 0.0)
+    if cfg.get('coil_phi1'):
+        cfg.setdefault('parameters', {}).setdefault('coil_phi1', list(COIL_PHI1_DEFAULT))
+    pars = cfg.get('parameters') or {}
+    for fam, (key, model_unit) in FSHIFT_FAMILIES.items():
+        if key in pars:
+            pars[key] = convert_fshift(pars[key], fshift_unit(cfg, fam, pars[key]), model_unit, cfg)
     return cfg
+
+
+def fshift_unit(cfg: dict, family: str, values=None) -> str:
+    """'Hz' or 'ppm': the unit of a frequency-shift family's values in this config."""
+    unit = (cfg.get('fshift_units') or {}).get(family)
+    if unit in ('Hz', 'ppm'):
+        return unit
+    if values is not None:
+        v = np.abs(np.asarray(values, dtype=float))
+        return 'ppm' if v.size and v.max() <= FSHIFT_PPM_MAX else 'Hz'
+    return 'Hz'
+
+
+def convert_fshift(values, unit: str, to: str, cfg: dict):
+    """Hz <-> ppm with the carrier frequency B0 x 42.577 MHz/T; lists stay lists."""
+    if unit == to:
+        return values
+    mhz = float(cfg.get('B0', 3.0)) * GAMMA_1H
+    f = mhz if to == 'Hz' else 1.0 / mhz
+    return [float(v) * f for v in values] if isinstance(values, (list, tuple)) else float(values) * f
 
 
 def _sampling_section(cfg: dict) -> dict:
@@ -107,6 +143,21 @@ def _sampling_section(cfg: dict) -> dict:
         lo, hi = cfg['snr']
         s['parameters']['SNR'] = {'uniform': {'loc': lo, 'scale': hi - lo}}
     return s
+
+
+def copula_ties(cop) -> list:
+    """Ties applied before the copula was fitted: "ties" in the copula section, else ties.json next to
+    its distributions (written by findParamDist --ties)."""
+    if not cop:
+        return []
+    if cop.get('ties') is not None:
+        return list(cop['ties'])
+    p = cop.get('distributions')
+    p = os.path.join(os.path.dirname(p), 'ties.json') if p else None
+    if p and os.path.isfile(p):
+        with open(p) as f:
+            return json.load(f)
+    return []
 
 
 def build(cfg: dict):
@@ -173,30 +224,36 @@ def sample_parameters(cfg: dict, built, n: int = None, seed: int = None, log=pri
 
     # 1) Gaussian copula over every label not overridden and present in this model
     cop = s.get('copula')
+    cop_ties, given = copula_ties(cop), {}
+    virtual = {l for t in cop_ties for l in tie_mod.derived_labels(t)}
     if cop and cop.get('distributions'):
         with open(cop['distributions']) as f:
             dist_db = json.load(f)
-        cop_targets = targets_of(list(dist_db))
+        cop_targets = targets_of([k for k in dist_db if k not in virtual])
         keep = {k: v for k, v in dist_db.items()
-                if cop_targets[k] is not None and not (set(cop_targets[k]) & taken)}
+                if k in virtual or (cop_targets[k] is not None and not (set(cop_targets[k]) & taken))}
         skipped = [k for k in dist_db if k not in keep]
         if skipped:
             log(f'copula: {len(skipped)} labels not used (overridden or not in this model)')
         if keep:
             with tempfile.NamedTemporaryFile('w', suffix='.json', delete=False) as tmp:
                 json.dump(keep, tmp)
+            used_virtual = [k for k in keep if k in virtual]
             try:
                 params = sample_from_copula(ind=ind, params=params, dist_json_path=tmp.name,
-                                            corr_matrix=cop['corr_matrix'], **maps)
+                                            corr_matrix=cop['corr_matrix'], virtual=used_virtual, **maps)
             finally:
                 os.unlink(tmp.name)
+            if used_virtual:
+                params, given = params
             for k in keep:
-                written.update(cop_targets[k])
+                if k not in virtual:
+                    written.update(cop_targets[k])
                 info[k] = 'copula'
             if not in_mrssim_units(cop['distributions']):
                 # fitted before findParamDist converted Osprey's line shifts (rad/s, opposite sign): convert
                 # the draws, which keeps their correlations with every other label
-                shifted = [k for k in keep if is_line_shift(k)]
+                shifted = [k for k in keep if is_line_shift(k) and k not in virtual]
                 for k in shifted:
                     for c in cop_targets[k]:
                         params[:, c] = -params[:, c] / (2 * np.pi)
@@ -204,6 +261,8 @@ def sample_parameters(cfg: dict, built, n: int = None, seed: int = None, log=pri
                     log(f'copula: {len(shifted)} line shifts converted from Osprey rad/s to Hz (-f / 2π)')
 
     # 2) Independent distributions and fixed values
+    line_cols, glob_col = set(_flat(ind['f_shifts'])), ind['f_shift']
+    in_ppm = set()   # shift columns given in ppm: not converted below
     for k, spec in overrides.items():
         if k in SPECIAL_KEYS:
             continue
@@ -216,6 +275,9 @@ def sample_parameters(cfg: dict, built, n: int = None, seed: int = None, log=pri
             params[:, c] = x
         written.update(cols)
         info[k] = next(iter(spec))
+        fam = 'global_freqShift' if glob_col in cols else ('freqShift' if set(cols) & line_cols else None)
+        if fam and fshift_unit(cfg, fam) == 'ppm':
+            in_ppm.update(cols)
 
     # 3) Separate Gaussian broadening for MM / lipid lines
     if 'gaussLB_MM' in overrides:
@@ -229,8 +291,14 @@ def sample_parameters(cfg: dict, built, n: int = None, seed: int = None, log=pri
 
     # Line shifts (per line and global) are given in Hz; the model uses ppm
     for c in list(ind['f_shifts']) + [ind['f_shift']]:
-        if c in written:
+        if c in written and c not in in_ppm:
             params[:, c] /= (config.B0 * GAMMA_1H)
+
+    # Metabolite ties (Glx = Glu + Gln, ...): copula ties first, then the config's own
+    all_ties = cop_ties + [t for t in (s.get('ties') or []) if t.get('name') not in {c.get('name') for c in cop_ties}]
+    if all_ties:
+        info.update(tie_mod.apply(params, all_ties, cols=lambda l: targets_of([l])[l], n=n, draw=_draw,
+                                  given=given, log=log))
 
     # Cr/PCr split basis sets share amplitudes
     if 'crno391' in ind and 'cr391' in ind:
@@ -250,8 +318,8 @@ def sample_parameters(cfg: dict, built, n: int = None, seed: int = None, log=pri
         zero('b0'); zero('b0_dir')
     if not cfg.get('eddy', False): zero('ecc')
     if cfg.get('num_coils', 1) <= 1:
-        for key in ('coil_snr', 'coil_sens', 'coil_fshift', 'coil_phi0'):
-            zero(key)
+        for key in ('coil_snr', 'coil_sens', 'coil_fshift', 'coil_phi0', 'coil_phi1'):
+            if key in ind: zero(key)
     return params, info
 
 

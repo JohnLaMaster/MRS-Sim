@@ -214,6 +214,14 @@ class FitTab:
             with line('Corr'):
                 ui.label('Correlation matrix (Gaussian copula)')
                 ui.switch(value=f['corr'], on_change=lambda e: f.__setitem__('corr', e.value)).props('dense')
+            with line('Ties'):
+                ui.label('Tie metabolites before fitting')
+                ui.switch(value=f.setdefault('ties', False), on_change=lambda e: (f.__setitem__('ties', e.value),
+                          self.ties_note.refresh())).props('dense').mark('fit-ties') \
+                    .tooltip('Uses the Combined metabolites of the Design tab: their totals and fractions (or '
+                             'ratios) are fitted and correlated instead of the members. ties.json is saved with '
+                             'the fits, and simulations from this copula rebuild the members from it.')
+            self.ties_note()
             ui.label('Amplitudes, linewidths and SNR are always fitted with non-negative candidates.') \
                 .classes('muted').style('font-size: 11px')
 
@@ -228,6 +236,18 @@ class FitTab:
                 self.stop_btn = ui.button('Stop', icon='stop', on_click=self.stop).props('outline disable').style('height: 42px').mark('fit-stop')
             with ui.expansion('Log').classes('w-full').props('dense'):
                 self.log = ui.log(max_lines=2000).classes('w-full').style('height: 220px')
+
+    def design_ties(self) -> list:
+        return [t for t in ((self.s.cfg.get('sampling') or {}).get('ties') or []) if len(t.get('members') or []) > 1]
+
+    @ui.refreshable_method
+    def ties_note(self):
+        if not self.f.get('ties'):
+            return
+        ties = self.design_ties()
+        text = ', '.join(f"{t.get('name')} = {' + '.join(t['members'])} ({t.get('mode') or 'split'})" for t in ties) \
+            if ties else 'none yet: add them under Combined metabolites on the Design tab'
+        ui.label(f'Ties: {text}').classes('muted').style('font-size: 11px')
 
     @ui.refreshable_method
     def custom_row(self):
@@ -401,6 +421,9 @@ class FitTab:
                         '--patience', str(f.get('es_patience', 3)), '--minReps', str(f.get('es_min', 20))]
         if f['corr']:
             cmd.append('--findCorr')
+        if f.get('ties') and self.design_ties():
+            keep = ('name', 'members', 'mode', 'tie_lorentzLB', 'tie_freqShift')
+            cmd += ['--ties', json.dumps([{k: t[k] for k in keep if k in t} for t in self.design_ties()])]
         return cmd
 
     async def start(self):

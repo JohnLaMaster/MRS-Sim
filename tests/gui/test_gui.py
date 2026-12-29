@@ -92,3 +92,89 @@ async def test_signal_model_follows_artifacts(user: User):
     user.find(marker='sm-download-go').click()
     from src.gui.design import _tex_name
     assert _tex_name('my run') == 'my_run_signal_model.tex' and _tex_name('x.tex') == 'x_signal_model.tex'
+
+
+async def test_theme_choice_is_remembered(user: User):
+    from src.gui import prefs
+    from src.gui.state import AppState
+    gui_app.STATE.dark = True
+    gui_app.register()
+    await user.open('/?tab=design')
+    user.find(marker='theme-toggle').click()
+    assert gui_app.STATE.dark is False and prefs.load()['dark'] is False
+    assert AppState().dark is False            # a new start opens in the light theme
+    user.find(marker='theme-toggle').click()
+    assert prefs.load()['dark'] is True
+
+
+async def test_transient_drifts(user: User):
+    s = gui_app.STATE
+    s.load(REPO / 'src' / 'config' / 'cows_withMM_ALL.json')
+    s.cfg.update(num_coils=8, coil_fshift=False, coil_phi0=False)
+    gui_app.register()
+    await user.open('/?tab=design')
+    await user.should_see('Zero-order phase drift')
+    for k in ('coil_fshift', 'coil_phi0'):
+        for el in user.find(marker=f'coil-{k}').elements:
+            el.value = True
+    await asyncio.sleep(0.2)
+    assert s.cfg['coil_fshift'] and s.cfg['coil_phi0']
+    await user.should_see('coil_fshift')      # their ranges are editable
+    model = user.find(marker='signal-model').elements.pop().content
+    assert 'drifts' in model
+
+
+async def test_artifact_panels_and_series_tab(user: User):
+    s = gui_app.STATE
+    s.load(REPO / 'src' / 'config' / 'cows_withMM_ALL.json')
+    s.cfg.update(eddy=True, apodize=False)
+    gui_app.register()
+    await user.open('/?tab=design')
+    await user.should_see('Amplitude (A)')
+    await user.should_see('Time constant (tc)')
+    await user.should_see('MRSsynMRS')
+    user.find(marker='art-apodize').click()
+    await asyncio.sleep(0.2)
+    assert s.cfg['apodize'] == 4.0
+    await user.should_see('Decay rate T_L')
+    for el in user.find(marker='apodize-rate').elements:
+        el.value = 2.5
+    assert s.cfg['apodize'] == 2.5
+    user.find('Spectral series').click()
+    await user.should_see('Add basis set to series')
+
+
+async def test_ties_units_and_settings_placement(user: User):
+    s = gui_app.STATE
+    s.load(REPO / 'src' / 'config' / 'cows_withMM_ALL.json')
+    s.cfg.update(num_coils=8, coil_fshift=True)
+    s.cfg['sampling']['ties'] = []
+    gui_app.register()
+    await user.open('/?tab=design')
+    await user.should_see('Combined metabolites')
+    await user.should_see('Coil-combined spectrum')
+    # artifact settings sit in the Parameters section, after the table
+    from src.gui.design import DesignTab
+    import inspect
+    src = inspect.getsource(DesignTab.center)
+    assert src.index('params_table()') < src.index('artifact_settings()') < src.index('nuisance_params()')
+    # a Glx tie from the presets
+    await user.should_see('Glx (Glu + Gln)')
+    user.find(marker='tie-preset-Glx').click()
+    await asyncio.sleep(0.2)
+    t = s.cfg['sampling']['ties'][0]
+    assert t['name'] == 'Glx' and t['members'] == ['Glu', 'Gln'] and t['mode'] == 'split'
+    assert 'total' in t and 'Gln' in t['fractions']
+    await user.should_see('2 of 30 set by ties')
+    # units: coil drifts in ppm, global shift in ppm
+    for el in user.find(marker='unit-coil_fshift').elements:
+        el.value = 'ppm'
+    await asyncio.sleep(0.2)
+    assert s.cfg['fshift_units']['coil_fshift'] == 'ppm'
+    await user.should_see('are these Hz?')        # the template range ±20 is unusual for ppm
+    for el in user.find(marker='unit-global_freqShift').elements:
+        el.value = 'ppm'
+    assert s.cfg['fshift_units']['global_freqShift'] == 'ppm'
+    for el in user.find(marker='snr-combo').elements:
+        el.value = 'transient'
+    assert s.cfg['snr_combo'] == 'transient'

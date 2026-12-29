@@ -91,16 +91,19 @@ def model(cfg: dict, fitted: dict | None = None) -> dict:
     if transients:
         args = [r'f(t)']
         if _on(cfg, 'noise', True):
-            args.append(r'\overbrace{\mathrm{snr}_c}^{\text{noise}}')
+            args.append(r'\overbrace{\mathrm{snr}_c^{\phantom{n}}}^{\text{noise}}')   # phantom: overbrace level with 'drifts'
             where.append((r'\mathrm{snr}_c', 'transient SNR scaling'))
         if _on(cfg, 'coil_sens'):
-            args.append(r'\overbrace{\mathrm{sens}_c}^{\text{sensitivity}}')
+            args.append(r'\overbrace{\mathrm{sens}_c^{\phantom{n}}}^{\text{sensitivity}}')
             where.append((r'\mathrm{sens}_c', 'coil sensitivities'))
-        drift = [x for flag, x in (('coil_fshift', r'\Delta f_c'), ('coil_phi0', r'\Delta\phi_c')) if _on(cfg, flag)]
+        drift = [x for flag, x in (('coil_fshift', r'\Delta f_c'), ('coil_phi0', r'\Delta\phi_{0,c}'),
+                                   ('coil_phi1', r'\Delta\phi_{1,c}')) if _on(cfg, flag)]
         if drift:
             args.append(r'\overbrace{' + ', '.join(drift) + r'}^{\text{drifts}}')
             where += [(x, d) for x, d in ((r'\Delta f_c', 'frequency drifts of the transients'),
-                                          (r'\Delta\phi_c', 'phase drifts of the transients')) if x in drift]
+                                          (r'\Delta\phi_{0,c}', 'zero-order phase drifts of the transients'),
+                                          (r'\Delta\phi_{1,c}', 'first-order phase drifts of the transients'))
+                       if x in drift]
         c = int(cfg.get('num_coils') or 2)
         eqs.append(Equation('', 'f(t)', [[Term(r'\mathrm{Coil}_0^{C}\!\left(' + ', '.join(args) + r'\right)',
                                                  'coil artifacts', 'transients')]]))
@@ -139,7 +142,7 @@ def _group(tex: str, i: int) -> int:
 
 
 def strip_labels(tex: str) -> str:
-    """\\underbrace{x}_{label} and \\overbrace{x}^{label} -> x."""
+    """\\underbrace{x}_{label} and \\overbrace{x}^{label} -> x (and the phantoms that level the braces go)."""
     for cmd, mark in ((r'\underbrace{', '_'), (r'\overbrace{', '^')):
         while cmd in tex:
             i = tex.index(cmd)
@@ -149,7 +152,7 @@ def strip_labels(tex: str) -> str:
             if tex[k:k + 2] == mark + '{':
                 k = _group(tex, k + 1)
             tex = tex[:i] + body + tex[k:]
-    return tex
+    return tex.replace(r'^{\phantom{n}}', '')   # the phantoms only level the braces
 
 
 def _term(t: Term, labels: bool) -> str:

@@ -27,6 +27,7 @@ from typing import Tuple, Optional
 from aux.aux import calculate_copula_R
 from osprey_units import write_units
 from fitparams import read as read_fitparams, mrssim_columns
+import ties as tie_mod
 
 sys.path.append('../')
 
@@ -266,6 +267,32 @@ def main(args):
         
     # print('param_keys = ',param_keys)
     
+    # Metabolite ties applied before fitting (--ties): the members' amplitudes are replaced by the tie's
+    # total and fractions (or ratios), which are then fitted and correlated like any other variable
+    skip = set()
+    if getattr(args, 'ties', None):
+        flat = {}
+        for fam in ('ampl', 'lorentzLB', 'freqShift'):
+            if fam in params and np.asarray(params[fam]).ndim == 2:
+                for j, met in enumerate(names[:np.asarray(params[fam]).shape[1]]):
+                    flat[f'{met}_{fam}'] = np.asarray(params[fam])[:, j]
+        derived = tie_mod.pre_copula(flat, args.ties)
+        used = [t for t in args.ties if all(l in derived for l in tie_mod.derived_labels(t))]
+        for t in used:
+            skip.update(tie_mod.replaced_labels(t))
+            for l in tie_mod.derived_labels(t):
+                params[l] = derived[l][:, None]
+                param_keys.append(l)
+                if getattr(args, 'labels', None):
+                    args.labels.add(l)
+            print(f"tie {t.get('name')}: fitting {', '.join(tie_mod.derived_labels(t))} "
+                  f"instead of {', '.join(tie_mod.replaced_labels(t))}")
+        unused = [t.get('name') for t in args.ties if t not in used]
+        if unused:
+            print(f'ties not applied (members missing from the fits): {unused}')
+        with open(os.path.join(args.savedir, 'ties.json'), 'w') as file:
+            json.dump(used, file, indent=2)
+
     # Check if files already exist and delete
     summary_path = os.path.join(args.savedir, f'summary_of_{args.Nbest}_best_fits.json')
     best_path = os.path.join(args.savedir, 'parameter_distributions_best_fit.json')
@@ -314,7 +341,7 @@ def main(args):
             # if not args.nofindDist:
             for j in range(num_vars):
                 # print(f'params_keys: {k}')
-                if any(token.lower() in k.lower() for token in ["ampl", "lorentzLB", "gaussLB", "SNR"]):
+                if any(token.lower() in k.lower() for token in ["ampl", "lorentzLB", "gaussLB", "SNR", "_frac", "_ratio"]):
                     print(f'Key {k} needs to be nonnegative.')
                     args.distributions = "nonnegative"
                 else:
@@ -328,6 +355,8 @@ def main(args):
                     met_name = None
                 base_key = pretty_name(k, met_name)
                 if getattr(args, 'labels', None) and base_key not in args.labels:
+                    continue
+                if base_key in skip:   # replaced by a tie's derived variables
                     continue
 
                 vj = v[:, j:j+1]
@@ -413,6 +442,7 @@ if __name__=='__main__':
     parser.add_argument('--roundSize', type=int, default=10, help='Repetitions per round between ranking checks (at least 2 per worker).')
     parser.add_argument('--seed', type=int, default=None, help='Seed for the bootstrap resampling.')
     parser.add_argument('--verbose', action='store_true', default=False, help="Keep fitter's per-distribution log lines.")
+    parser.add_argument('--ties', type=str, default=None, help='Metabolite ties to apply before fitting: a JSON list (or a path to one) as in src/ties.py, e.g. [{"name": "Glx", "members": ["Glu", "Gln"]}]. Writes ties.json next to the fits.')
     parser.add_argument('--labels', type=str, default=None, help='Comma-separated variable labels to analyse (e.g. NAA_ampl,Cr_SNR); default: every variable of --paramKeys.')
     
     args = parser.parse_args()
@@ -420,6 +450,8 @@ if __name__=='__main__':
         _quiet_fitter()
     if args.labels:
         args.labels = set(args.labels.split(','))
+    if args.ties:
+        args.ties = json.load(open(args.ties)) if os.path.isfile(args.ties) else json.loads(args.ties)
 
 
     # Create the save directory
