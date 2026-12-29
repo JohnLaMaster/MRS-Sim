@@ -17,6 +17,7 @@ import datetime as _dt
 import glob
 import json
 import os
+import re
 import subprocess
 from pathlib import Path
 
@@ -346,8 +347,12 @@ def build_rows(cfg: dict, summary: dict, folder: str = '') -> list:
     if cfg.get('noise', True):
         R('item', 'a.', 'Signal Noise Ratio Range', f"{_range(glob_.get('SNR', {}))}; {_source(info, 'SNR', over)}", 'a.u.')
         R('sub', 'i.', 'Metabolite-level SNRs recorded', f'No; SNR of {snr_m} per spectrum (SNR in dataset_spectra_*.mat)')
+        part = 'abs' if cfg.get('snr_part') == 'magnitude' else 'real'
+        what = 'the whole noiseless spectrum' if str(snr_m).lower() in ('all', 'spectrum') else f'{snr_m} alone'
         R('sub', 'ii.', 'Definition of SNR used',
-          f'linear: max(real(spectrum of {snr_m} alone)) / standard deviation of the frequency-domain noise')
+          f'linear: max({part}(spectrum of {what})) / standard deviation of the frequency-domain noise (real part)'
+          + ('; SNR of each transient' if cfg.get('snr_combo') == 'transient' and int(cfg.get('num_coils', 1) or 1) > 1
+             else ''))
     R('item', 'b.', 'Linewidths')
     R('sub', 'i.', 'Metabolite-level Linewidths recorded',
       'Yes (Lorentzian d and Gaussian g per component in *_sampled_parameters.mat)')
@@ -507,7 +512,28 @@ def generate(folder, stem: str = 'MRSsynMRS', config=None) -> list:
     rows = build_rows(cfg, summary, str(folder))
     sub = f"Dataset: {folder.name} · {summary.get('n', '?')} spectra · B0 {_num(cfg.get('B0'), 4)} T · " \
           f"TE {cfg.get('TE')} ms · basis {Path(str(cfg.get('PM_basis_set'))).name}"
-    return [write_xlsx(rows, folder / f'{stem}.xlsx'), write_pdf(rows, folder / f'{stem}.pdf', sub)]
+    out = [write_xlsx(rows, folder / f'{stem}.xlsx'), write_pdf(rows, folder / f'{stem}.pdf', sub)]
+    add_report_reference(folder / 'references.bib')
+    return out
+
+
+def add_report_reference(path) -> bool:
+    """Add the paper that defines MRSsynMRS (LaMaster et al., NMR Biomed 2026, doi:10.1002/nbm.70427) to a
+    dataset's references.bib, unless it is there already. Returns whether it was added."""
+    try:
+        from .database import bibliography, bib_key, load
+    except ImportError:
+        from database import bibliography, bib_key, load
+    key = load()['meta'].get('builtin', {}).get('synmrs')
+    entry = bibliography().get(key) if key else None
+    if not entry:
+        return False
+    path = Path(path)
+    text = path.read_text() if path.exists() else ''
+    if any(bib_key(c) == key for c in re.split(r'\n(?=@)', text.strip()) if c):
+        return False
+    path.write_text((text.rstrip('\n') + '\n\n' if text.strip() else '') + entry + '\n')
+    return True
 
 
 def main(argv=None):

@@ -34,7 +34,7 @@ COIL_OPTIONS = [('coil_sens', 'Sensitivity'), ('coil_fshift', 'Frequency drift')
                 ('coil_phi1', 'First-order phase drift')]
 SNR_COMBO = {'combined': 'Coil-combined spectrum', 'transient': 'Each transient'}
 
-APODIZE_DEFAULT = 4.0   # 1/s, the physics model's default
+APODIZE_DEFAULT = 1.0   # Hz of line broadening
 
 # name, flag in config, short description
 ARTIFACTS = [
@@ -155,6 +155,7 @@ class DesignTab:
         self.expanded = {'ampl': False, 'lorentzLB': False, 'freqShift': False}
         self.preview_data = None
         self.sm_labels = True    # underbrace labels in the signal model (as in the paper)
+        self.sm_compact = False  # Eq. 1a-1c nested into one equation
 
     # ------------------------------------------------------------------ layout
     def build(self):
@@ -171,14 +172,14 @@ class DesignTab:
         self.left_body.refresh()
         self.report_body.refresh()
         self.params_table.refresh()
-        self.signal_model.refresh()
+        self.refresh_sm()
         self.artifacts.refresh()
         self.ties_block.refresh()
         self.artifact_settings.refresh()
         self.nuisance_params.refresh()
         self.outputs.refresh()
         self.copula_row.refresh()
-        self.signal_model.refresh()
+        self.refresh_sm()
 
     # ------------------------------------------------------------------ left
     def left(self):
@@ -313,31 +314,44 @@ class DesignTab:
         self.s.reload_copula()
         self.copula_row.refresh()
         self.params_table.refresh()
-        self.signal_model.refresh()
+        self.refresh_sm()
 
     def clear_copula(self):
         self.s.cfg['sampling']['copula'] = None
         self.s.reload_copula()
         self.copula_row.refresh()
         self.params_table.refresh()
-        self.signal_model.refresh()
+        self.refresh_sm()
 
-    @ui.refreshable_method
     def signal_model(self):
-        """Live view of the model these settings simulate (MRS-Sim paper notation, Eq. 1a–1c)."""
-        m = sm.model(self.s.cfg)
+        """Live view of the model these settings simulate (MRS-Sim paper notation, Eq. 1a–1c). Built once;
+        refresh_sm() replaces its contents in place, so the page does not jump when a setting changes."""
         with ui.row().classes('w-full items-center justify-between q-mt-sm'):
             with ui.row().classes('items-baseline gap-3'):
                 ui.label('Signal model').classes('label-caps')
-                ui.label(f'from {m["source"]} · notation of LaMaster et al. 2025, Eq. 1') \
-                    .classes('muted').style('font-size: 11px')
+                self._sm_source = ui.label().classes('muted').style('font-size: 11px')
             with ui.row().classes('items-center gap-1'):
+                ui.switch('Compact', value=self.sm_compact, on_change=self.set_sm_compact).props('dense') \
+                    .mark('sm-compact').tooltip('One equation: 1a-1c nested into each other')
                 ui.switch('Labels', value=self.sm_labels, on_change=self.set_sm_labels).props('dense') \
                     .mark('sm-labels').tooltip('The labels under the terms, as in the paper')
                 ui.button('Copy LaTeX', icon='content_copy', on_click=self.copy_latex).props('flat dense no-caps size=sm') \
                     .mark('sm-copy')
                 ui.button('Download .tex', icon='download', on_click=self.download_latex) \
                     .props('flat dense no-caps size=sm').mark('sm-download')
+        self._sm_html = ui.html('', sanitize=False).classes('w-full').mark('signal-model')
+        with ui.expansion('Symbols').classes('w-full').props('dense') as self._sm_exp:
+            self._sm_syms = ui.html('', sanitize=False)
+            self._sm_comps = ui.label().classes('muted').style('font-size: 11px')
+        self._sm_notes = ui.column().classes('w-full gap-0')
+        self.refresh_sm()
+
+    def refresh_sm(self):
+        if not hasattr(self, '_sm_html'):   # not built yet
+            return
+        m = sm.model(self.s.cfg)
+        self._sm_source.text = f'from {m["source"]} · notation of LaMaster et al. 2025, Eq. 1'
+
         def html_rows(eq, one_line):
             out = []
             for i, tex in enumerate(sm.latex(eq, self.sm_labels, one_line)):
@@ -348,7 +362,7 @@ class DesignTab:
             return ''.join(out)
 
         rows = []
-        for eq in m['equations']:
+        for eq in ([sm.compact(m, self.sm_labels)] if self.sm_compact else m['equations']):
             if len(eq.lines) > 1:   # one line if it fits the panel, else the paper's two (chosen in the browser)
                 rows.append(f'<div class="smod-fit"><div class="smod-one">{html_rows(eq, True)}</div>'
                             f'<div class="smod-two" style="display:none">{html_rows(eq, False)}</div></div>')
@@ -357,23 +371,30 @@ class DesignTab:
         css = ('<style>.smod{border:1px solid var(--border);border-radius:9px;padding:6px 14px;overflow-x:auto}'
                '.smod-row{display:flex;align-items:center;gap:12px}.smod-eq{flex:1;min-width:0}'
                '.smod-eq{padding:4px 0}.smod-eq math{font-size:15px;math-style:normal}.smod-tag{color:var(--muted);font-size:11px}'
-               '.smod munder>mo,.smod munder>mrow>mo{color:var(--muted)}</style>')
-        ui.html(css + '<div class="smod">' + ''.join(rows) + '</div>', sanitize=False).classes('w-full') \
-            .mark('signal-model')
+               '.smod munder>mo,.smod munder>mrow>mo{color:var(--muted)}'
+               '.smod-syms td:first-child{white-space:nowrap;padding-right:18px;vertical-align:top}</style>')
+        self._sm_html.content = css + '<div class="smod">' + ''.join(rows) + '</div>'
         comps = m['components']
-        with ui.expansion(f'Symbols · N = {len(comps)} components').classes('w-full').props('dense'):
-            items = ''.join(f'<tr><td>{sm.mathml(x, block=False)}</td><td>{d}</td></tr>' for x, d in m['where'])
-            ui.html('<table style="font-size:12px;border-spacing:10px 2px">' + items + '</table>', sanitize=False)
-            ui.label('Components: ' + (', '.join(comps) or 'none selected')).classes('muted').style('font-size: 11px')
-        for n in m['notes']:
-            ui.label(n).classes('muted').style('font-size: 11px')
+        self._sm_exp.text = f'Symbols · N = {len(comps)} components'
+        items = ''.join(f'<tr><td>{sm.mathml(x, block=False)}</td><td>{d}</td></tr>' for x, d in m['where'])
+        self._sm_syms.content = ('<table class="smod-syms" style="font-size:12px;border-spacing:0 3px">'
+                                 + items + '</table>')
+        self._sm_comps.text = 'Components: ' + (', '.join(comps) or 'none selected')
+        self._sm_notes.clear()
+        with self._sm_notes:
+            for n in m['notes']:
+                ui.label(n).classes('muted').style('font-size: 11px')
+
+    def set_sm_compact(self, e):
+        self.sm_compact = bool(e.value)
+        self.refresh_sm()
 
     def set_sm_labels(self, e):
         self.sm_labels = bool(e.value)
-        self.signal_model.refresh()
+        self.refresh_sm()
 
     def latex_text(self) -> str:
-        return sm.latex_document(sm.model(self.s.cfg), self.sm_labels)
+        return sm.latex_document(sm.model(self.s.cfg), self.sm_labels, one_equation=self.sm_compact)
 
     def copy_latex(self):
         ui.clipboard.write(self.latex_text())
@@ -426,7 +447,7 @@ class DesignTab:
                 self.row('global_freqShift', 'Global shift', 'global_freqShift')
                 self.row('ph0', 'Zero-order phase', 'ph0')
                 self.row('ph1', 'First-order phase', 'ph1')
-                self.row('SNR', f"SNR (re {self.s.cfg.get('snr_metab', 'Cr')})", 'SNR')
+                self.row('SNR', 'SNR', 'SNR')
         ui.label('Copula = joint draw from the fitted distributions; Distribution = independent draw; '
                  'Default = range from the metabolite database / "parameters".').classes('muted').style('font-size: 11px')
 
@@ -480,6 +501,8 @@ class DesignTab:
         with ui.element('tr').classes(('child ' if child else '') + ('' if on else 'off')):
             with ui.element('td').style(f'white-space: nowrap; padding-left: {40 if child else 12}px; font-weight: {400 if child else 500}'):
                 ui.label(title)
+                if label == 'SNR':
+                    self.snr_reference(src)
             with ui.element('td'):
                 if not on:
                     ui.label('Fixed').classes('mono muted')
@@ -502,7 +525,7 @@ class DesignTab:
                             .classes('mono').style('font-size: 11px; color: var(--accent); padding-top: 3px') \
                             .tooltip(f"{p.get('metabolite', '')}{' ' + p['group'] if p.get('group') else ''}")
                 elif src == 'Copula':
-                    name, kw = next(iter(self.s.copula[label].items()))
+                    name, kw = next(iter(self.s.copula_spec(label).items()))
                     ui.label(name + '  ' + '  '.join(f'{k} {v:.3g}' for k, v in kw.items())).classes('mono muted')
                 elif label == 'gaussLB_MM':
                     ui.label('same draw as metabolites').classes('mono muted')
@@ -513,6 +536,39 @@ class DesignTab:
                     ui.label(self.fshift_unit(fam)).classes('muted')
                 else:
                     self.unit_cell(fam, [label] if on else [])
+
+    def snr_reference(self, src):
+        """What the SNR is measured on: metabolite(s) or the whole spectrum, real part or magnitude. A
+        copula's SNR keeps the definition it was measured with."""
+        c = self.s.cfg
+        if src == 'Copula':
+            label = engine.copula_snr_label(c)
+            met = engine.copula_snr_metab(c)
+            ui.label(f're {met or label} · real (as fitted)').classes('mono muted').style('font-size: 11px') \
+                .tooltip(f'The copula samples {label}; the simulation measures the SNR the same way: the peak of '
+                         'the real spectrum of that metabolite over the noise SD.')
+            return
+        mets = list(c.get('metabolites') or [])
+        cur = [m for m in str(c.get('snr_metab') or c.get('wrt_metab') or 'Cr').split(',') if m]
+        whole = any(m.lower() in ('all', 'spectrum') for m in cur)
+        opts = {'all': 'Whole spectrum', **{m: m for m in mets}}
+        value = ['all'] if whole else [m for m in cur if m in mets]
+        with ui.row().classes('items-center gap-1 no-wrap q-mt-xs').style('font-weight: 400'):
+            ui.label('re').classes('muted').style('font-size: 11px')
+            ui.select(opts, value=value, multiple=True, on_change=lambda e: self.set_snr_metab(e.value)) \
+                .props('dense outlined options-dense').style('width: 120px').mark('snr-metab') \
+                .tooltip('Signal: the peak of the summed spectrum of these components (or of every component)')
+            ui.toggle({'real': 'Real', 'magnitude': 'Mag.'}, value=c.get('snr_part', 'real'),
+                      on_change=lambda e: c.__setitem__('snr_part', e.value)) \
+                .props('dense no-caps unelevated toggle-color=primary').classes('src-toggle').mark('snr-part')
+
+    def set_snr_metab(self, value):
+        value = list(value or [])
+        if 'all' in value:   # the whole spectrum replaces any metabolites, and vice versa
+            value = ['all'] if value[-1] == 'all' else [v for v in value if v != 'all']
+        if value:
+            self.s.cfg['snr_metab'] = ','.join(value)
+        self.params_table.refresh()
 
     def tied_by(self, label):
         """Name of the tie that overwrites this amplitude, line width or shift, if any."""
@@ -546,7 +602,7 @@ class DesignTab:
                 self.unit_hint(unit, max(ext))
 
     def source_toggle(self, labels, current):
-        opts = ['Copula', 'Distribution', 'Fixed'] if all(l in self.s.copula for l in labels) \
+        opts = ['Copula', 'Distribution', 'Fixed'] if all(self.s.copula_spec(l) for l in labels) \
             else ['Distribution', 'Fixed']
         ui.toggle(opts, value=current if current in opts else None,
                   on_change=lambda e: self.set_source(labels, e.value)) \
@@ -557,7 +613,7 @@ class DesignTab:
         prov = self.s.cfg['sampling'].get('provenance') or {}
         for l in labels:
             prov.pop(l, None)   # no longer the database's values
-            fitted = self.s.copula.get(l)
+            fitted = self.s.copula_spec(l)
             if src == 'Copula' or src is None:
                 ov.pop(l, None)
             elif src == 'Distribution':
@@ -620,9 +676,8 @@ class DesignTab:
         return bool(c.get(flag, False))
 
     def set_coil_option(self, key, value):
-        self.s.cfg[key] = bool(value)
-        self.artifact_settings.refresh()  # shows / hides the option's range
-        self.signal_model.refresh()
+        self.s.cfg[key] = bool(value)     # its range shows / hides by binding
+        self.refresh_sm()
 
     def toggle_artifact(self, flag):
         c = self.s.cfg
@@ -642,7 +697,7 @@ class DesignTab:
         self.params_table.refresh()
         self.artifact_settings.refresh()
         self.nuisance_params.refresh()
-        self.signal_model.refresh()
+        self.refresh_sm()
 
     @ui.refreshable_method
     def artifacts(self):
@@ -666,7 +721,7 @@ class DesignTab:
             def lb():
                 with captioned('Line shape'):
                     ui.select(['voigt', 'lorentzian', 'gaussian'], value=c.get('lineshape', 'voigt'),
-                              on_change=lambda e: (c.__setitem__('lineshape', e.value), self.signal_model.refresh())) \
+                              on_change=lambda e: (c.__setitem__('lineshape', e.value), self.refresh_sm())) \
                         .props('dense outlined').style('width: 180px')
             panel('Line broadening', 'lineshape', lb)
         params = c.setdefault('parameters', {})
@@ -687,17 +742,18 @@ class DesignTab:
             panel('Transients', 'num_coils · coil_*', self.transients_body)
         if self._is_on('apodize'):
             def apod():
-                with captioned('Decay rate T_L'):
-                    ui.number(value=self._apod_rate(), format='%.4g', min=0, suffix='1/s',
+                with captioned('Line broadening'):
+                    ui.number(value=self._apod_rate(), format='%.4g', min=0, suffix='Hz',
                               on_change=lambda e: e.value is not None and c.__setitem__('apodize', float(e.value))) \
                         .props('dense outlined').style('width: 180px').mark('apodize-rate')
-                ui.label('Multiplies the FID by exp(−t · T_L).').classes('muted').style('font-size: 11px')
+                ui.label('Multiplies the FID by exp(−π · LB · t): a Lorentzian of LB Hz (FWHM), as in FID-A '
+                         'and Osprey.').classes('muted').style('font-size: 11px')
             panel('Apodization', 'apodize', apod)
         if self._is_on('zero_fill'):
             def zf():
                 with captioned('Total points'):
                     ui.number(value=c.get('zero_fill'), format='%.0f',
-                              on_change=lambda e: (c.__setitem__('zero_fill', int(e.value or 0)), self.signal_model.refresh())) \
+                              on_change=lambda e: (c.__setitem__('zero_fill', int(e.value or 0)), self.refresh_sm())) \
                         .props('dense outlined').style('width: 180px')
             panel('Zero filling', 'zero_fill', zf)
 
@@ -708,7 +764,7 @@ class DesignTab:
         with ui.row().classes('items-end gap-4'):
             with captioned('Transients (coils or averages)'):
                 ui.number(value=c.get('num_coils', 8), format='%.0f', min=2,
-                          on_change=lambda e: (c.__setitem__('num_coils', int(e.value or 2)), self.signal_model.refresh())) \
+                          on_change=lambda e: (c.__setitem__('num_coils', int(e.value or 2)), self.refresh_sm())) \
                     .props('dense outlined').style('width: 180px')
             with captioned('SNR is defined for'):
                 cur = 'transient' if c.get('snr_combo') == 'transient' else 'combined'
@@ -717,26 +773,45 @@ class DesignTab:
                     .tooltip('Coil-combined: the SNR parameter is the SNR after combining the transients; each one '
                              'gets SNR/√N. Each transient: the SNR parameter is per transient and the combined SNR '
                              'is about √N higher.')
+        with ui.row().classes('items-center gap-4'):
             for k, lab in COIL_OPTIONS:
                 ui.switch(lab, value=bool(c.get(k)), on_change=lambda e, k=k: self.set_coil_option(k, e.value)) \
-                    .props('dense').style('padding-bottom: 6px').mark(f'coil-{k}')
-        on = [k for k, _ in COIL_OPTIONS if c.get(k)]
-        if not on:
+                    .props('dense').mark(f'coil-{k}')
+        # sampling ranges ([low, high]) of every option, shown while its switch is on (no re-render: the
+        # page keeps its scroll position)
+        units = {'coil_fshift': self.fshift_unit('coil_fshift'), 'coil_phi0': '°', 'coil_phi1': '°/ppm'}
+        with ui.row().classes('w-full items-end gap-2'):
+            for k, _ in COIL_OPTIONS:
+                params.setdefault(k, copy.deepcopy(TEMPLATE['parameters'].get(k, engine.COIL_PHI1_DEFAULT
+                                                                               if k == 'coil_phi1' else [0, 1])))
+                with ui.column().classes('gap-1').style('width: 150px').bind_visibility_from(c, k, backward=bool):
+                    ui.label(k).classes('mono muted').style('font-size: 11px')
+                    inp = ui.input(value=', '.join(str(v) for v in params[k]),
+                                   on_change=lambda e, k=k: self.set_coil_range(k, e.value)) \
+                        .props('dense outlined').classes('w-full').mark(f'range-{k}')
+                    if k in units:
+                        inp.props(f'suffix="{units[k]}"')
+                    if k == 'coil_fshift':
+                        self._coil_fshift_input = inp
+        with ui.row().classes('items-end gap-4').bind_visibility_from(c, 'coil_fshift', backward=bool):
+            with captioned('Frequency drift unit'):
+                ui.toggle(['Hz', 'ppm'], value=units['coil_fshift'],
+                          on_change=lambda e: self.set_fshift_unit('coil_fshift', e.value)) \
+                    .props('dense no-caps unelevated toggle-color=primary').classes('src-toggle').mark('unit-coil_fshift')
+            self.coil_hint()
+
+    def set_coil_range(self, key, text):
+        try:
+            lo, hi = [float(x) for x in str(text).replace(' ', '').split(',')]
+        except ValueError:
             return
-        # sampling ranges ([low, high]) of the options that are switched on
-        for k in on:
-            params.setdefault(k, copy.deepcopy(TEMPLATE['parameters'].get(k, engine.COIL_PHI1_DEFAULT
-                                                                           if k == 'coil_phi1' else [0, 1])))
-        sub = {k: params[k] for k in on}
-        unit = self.fshift_unit('coil_fshift')
-        dict_editor(sub, on_change=lambda: (params.update(sub), self.coil_hint.refresh()),
-                    units={'coil_fshift': unit, 'coil_phi0': '°', 'coil_phi1': '°/ppm'})
-        if 'coil_fshift' in on:
-            with ui.row().classes('items-end gap-4'):
-                with captioned('Frequency drift unit'):
-                    ui.toggle(['Hz', 'ppm'], value=unit, on_change=lambda e: self.set_fshift_unit('coil_fshift', e.value)) \
-                        .props('dense no-caps unelevated toggle-color=primary').classes('src-toggle').mark('unit-coil_fshift')
-                self.coil_hint()
+        self.s.cfg.setdefault('parameters', {})[key] = [lo, hi]
+        if key == 'coil_fshift':
+            self.coil_hint.refresh()
+
+    def _coil_unit_inputs(self):
+        el = getattr(self, '_coil_fshift_input', None)
+        return [el] if el is not None else []
 
     @ui.refreshable_method
     def coil_hint(self):
@@ -752,7 +827,9 @@ class DesignTab:
     def set_fshift_unit(self, fam, unit):
         self.s.cfg.setdefault('fshift_units', {})[fam] = unit
         if fam == 'coil_fshift':
-            self.artifact_settings.refresh()
+            for el in self._coil_unit_inputs():
+                el.props(f'suffix="{unit}"')
+            self.coil_hint.refresh()
         else:
             self.params_table.refresh()
 
@@ -768,7 +845,7 @@ class DesignTab:
         ui.label(msg).style('font-size: 11px; color: var(--amber)')
 
     def _apod_rate(self):
-        """The apodization rate (1/s); a bare True (older configs) behaves as 1/s in the physics model."""
+        """The apodization line broadening (Hz); a bare True (older configs) behaves as 1 Hz."""
         v = self.s.cfg.get('apodize')
         return float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) else 1.0
 
@@ -834,7 +911,7 @@ class DesignTab:
                 with captioned('Members (the first leads)'):
                     ui.select(mets, value=list(t['members']), multiple=True,
                               on_change=lambda e: self.set_tie_members(t, e.value)) \
-                        .props('dense outlined use-chips').style('min-width: 220px')
+                        .props('dense outlined options-dense').style('width: 200px')
                 with captioned('Sampled as'):
                     ui.toggle({'split': 'Total & split', 'ratio': 'Ratio'}, value=mode,
                               on_change=lambda e: self.set_tie_mode(t, e.value)) \
@@ -1085,4 +1162,4 @@ class DesignTab:
         self.left_body.refresh()
         self.params_table.refresh()
         self.ties_block.refresh()
-        self.signal_model.refresh()
+        self.refresh_sm()

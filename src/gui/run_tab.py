@@ -1,5 +1,6 @@
 """Run & export tab: job settings, a simulation in a separate process, progress, log, summary."""
 import asyncio
+import copy
 import json
 import os
 import sys
@@ -73,17 +74,11 @@ class RunTab:
                     .props('dense outlined').classes('mono').style('flex: 1')
                 ui.button(icon='folder_open', on_click=self.pick_dir).props('flat dense')
 
-            ui.label('Export').classes('muted q-mt-sm')
-            c = self.s.cfg
-            ui.checkbox('Spectra, fits and parameters (.mat)', value=True).props('dense disable')
-            ui.checkbox('NIfTI-MRS', value=bool(c.get('NIfTIMRS')),
-                        on_change=lambda e: c.__setitem__('NIfTIMRS', e.value)).props('dense')
-            self.snr_box = ui.checkbox('Metabolite-level SNRs (.mat + .csv)', value=bool(c.get('metab_snr', True)),
-                                       on_change=lambda e: c.__setitem__('metab_snr', e.value)).props('dense')
-            self.crlb_box = ui.checkbox('CRLBs (set on the Design tab)', value=bool(c.get('crlb'))).props('dense disable')
+            self.exports()
             with ui.column().classes('w-full gap-1').style('border: 1px dashed var(--border); border-radius: 9px; padding: 12px'):
                 ui.checkbox('MRSsynMRS report (.xlsx + .pdf)', value=j['report'],
-                            on_change=lambda e: j.__setitem__('report', e.value)).props('dense')
+                            on_change=lambda e: (j.__setitem__('report', e.value), self.references.refresh())) \
+                    .props('dense').mark('export-report')
                 ui.label('Minimum Reporting Standards for Synthetic Data in MRS, filled with the sections this '
                          'simulation uses. Fill in the sequence and population fields on the Design tab.') \
                     .classes('muted').style('font-size: 12px')
@@ -97,6 +92,51 @@ class RunTab:
                     .classes('btn-run').style('flex: 1; height: 42px').mark('run-start')
                 self.stop_btn = ui.button('Stop', icon='stop', on_click=self.stop).props('outline disable') \
                     .style('height: 42px').mark('run-stop')
+            self.check_exports()
+
+    @ui.refreshable_method
+    def exports(self):
+        """Every export option in one place; the same config switches as on the Design tab."""
+        c = self.s.cfg
+        ui.label('Export').classes('muted q-mt-sm')
+        nifti = bool(c.get('NIfTIMRS'))
+        if not nifti:
+            c['save_mat'] = True   # the .mat can only be left out when NIfTI-MRS is written instead
+
+        def mat(e):
+            c['save_mat'] = bool(e.value)
+            self.check_exports()
+        ui.checkbox('Spectra, fits and parameters (.mat)', value=bool(c.get('save_mat', True)), on_change=mat) \
+            .props('dense' + ('' if nifti else ' disable')).mark('export-save_mat') \
+            .tooltip('Can be left out when NIfTI-MRS is written. The sampled parameters '
+                     '(*_sampled_parameters.mat) are always saved.')
+
+        def box(text, key, default=False, tip=None):
+            def flip(e):
+                c[key] = bool(e.value)
+                if key == 'NIfTIMRS':
+                    self.exports.refresh()   # enables / disables leaving out the .mat
+                if key == 'crlb' and e.value:
+                    from .design import TEMPLATE_CRLB
+                    c.setdefault('crlb_cfg', copy.deepcopy(TEMPLATE_CRLB))
+            cb = ui.checkbox(text, value=bool(c.get(key, default)), on_change=flip).props('dense').mark(f'export-{key}')
+            if tip:
+                cb.tooltip(tip)
+        box('NIfTI-MRS', 'NIfTIMRS')
+        box('Magnitude spectra', 'magnitude')
+        box('Metabolite-level SNRs (.mat + .csv)', 'metab_snr', True)
+        box('CRLBs', 'crlb', tip='Cramér-Rao lower bounds; their settings are on the Design tab (Outputs)')
+        self.check_exports()
+
+    def exports_ok(self) -> bool:
+        c = self.s.cfg
+        return bool(c.get('save_mat', True) or c.get('NIfTIMRS'))
+
+    def check_exports(self):
+        """The run needs somewhere to put the spectra: .mat and/or NIfTI-MRS."""
+        btn = getattr(self, 'run_btn', None)
+        if btn is not None:
+            btn.props(remove='disable') if self.exports_ok() else btn.props('disable')
 
     async def pick_dir(self):
         p = await FilePicker(self.job['savedir'] if Path(self.job['savedir']).exists() else REPO / 'dataset',
@@ -129,13 +169,14 @@ class RunTab:
 
     @ui.refreshable_method
     def references(self):
-        refs = db.references_for(self.s.cfg)
+        refs = db.references_for(self.s.cfg, report=self.job['report'])
         with ui.column().classes('panel w-full gap-2'):
             with ui.row().classes('w-full items-center justify-between'):
                 ui.label('References').classes('label-caps')
                 ui.button('references.bib', icon='download', on_click=self.download_bib).props('flat dense no-caps')
-            ui.label('Written as references.bib next to the dataset. MRS-Sim is always cited; the copula adds '
-                     'Augmentrum and Osprey; values sent from the Database tab add their sources.') \
+            ui.label('Written as references.bib next to the dataset. MRS-Sim is always cited; the MRSsynMRS report '
+                     'adds the synthetic-data reporting paper; the copula adds Augmentrum and Osprey; values sent '
+                     'from the Database tab add their sources.') \
                 .classes('muted').style('font-size: 11px')
             for r in refs:
                 fixed = r['key'] == refs[0]['key'] and r['label'] == 'MRS-Sim'
@@ -161,7 +202,7 @@ class RunTab:
         self.references.refresh()
 
     def download_bib(self):
-        refs = [r for r in db.references_for(self.s.cfg) if r['selected']]
+        refs = [r for r in db.references_for(self.s.cfg, report=self.job['report']) if r['selected']]
         ui.download.content('\n\n'.join(r['bibtex'] for r in refs) + '\n', 'references.bib')
 
     def _summary(self, rows):
@@ -176,10 +217,13 @@ class RunTab:
     async def start(self):
         j, cfg = self.job, self.s.cfg
         out = Path(j['savedir']).expanduser()
+        if not self.exports_ok():
+            ui.notify('Select .mat and/or NIfTI-MRS to save the spectra.', type='warning')
+            return
         if not cfg.get('metabolites'):
             ui.notify('Select at least one component on the Design tab.', type='warning')
             return
-        if (out / 'dataset_spectra_0.mat').exists():
+        if (out / 'dataset_spectra_0.mat').exists() or (out / 'dataset_spectra_0.nii.gz').exists():
             with ui.dialog() as dlg, ui.card().classes('panel'):
                 ui.label(f'{out} already holds a dataset. Overwrite it?')
                 with ui.row().classes('justify-end w-full'):
@@ -305,6 +349,5 @@ class RunTab:
 
     def sync(self):
         """Called when the Design tab may have changed settings shown here."""
-        self.crlb_box.value = bool(self.s.cfg.get('crlb'))
-        self.snr_box.value = bool(self.s.cfg.get('metab_snr', True))
+        self.exports.refresh()
         self.references.refresh()

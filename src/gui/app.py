@@ -130,6 +130,8 @@ def index(tab: str = 'design'):
         runner.sync()
         if e.value == 'Database':
             database.refresh()   # the basis set may have changed on the Design tab
+        if e.value == 'Design':
+            design.outputs.refresh()   # export switches may have changed on the Run & export tab
         if e.value == 'Spectral series':
             series.refresh()     # reference basis set and components come from the Design tab
     tabs.on_value_change(tab_changed)

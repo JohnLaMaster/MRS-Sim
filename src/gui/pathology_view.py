@@ -107,10 +107,11 @@ class PathologyView:
             ui.label(f"agudmundson/mrs-database · MIT · {meta.get('commit', 'no snapshot')[:7]} · synced "
                      f"{meta.get('synced', 'never')}").classes('mono muted').style('font-size: 11px')
             with ui.row().classes('w-full gap-2 no-wrap'):
-                self.sync_btn = ui.button('Sync', icon='sync', on_click=self.sync).props('outline dense').style('flex: 1')
+                self.sync_btn = ui.button('Sync', icon='sync', on_click=self.sync).props('outline dense no-wrap') \
+                    .style('flex: none; padding: 0 10px')
                 ui.button('Repository', icon='open_in_new',
                           on_click=lambda: ui.navigate.to(meta.get('repository', 'https://github.com/' + pa.GITHUB),
-                                                          new_tab=True)).props('outline dense').style('flex: 1')
+                                                          new_tab=True)).props('outline dense no-wrap').style('flex: 1')
         with ui.column().classes('panel w-full gap-1'):
             ui.label('Target').classes('label-caps')
             ui.input(placeholder='Search pathologies', value=self.query, on_change=self.set_query) \

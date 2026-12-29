@@ -56,3 +56,14 @@ def test_labels_off_and_latex_document():
     short = sm.latex_document(sm.model(BASE))
     assert r'\nonumber' not in short and r'\tag{1c}' not in short          # 1a on one line; 1a and 1b only
     assert sm.strip_labels(r'a\underbrace{x_{1}}_{\text{l}}b\overbrace{y}^{\text{m}}') == 'ax_{1}by'
+
+
+def test_compact_nests_the_equations():
+    from src import signal_model as sm
+    m = sm.model(dict(metabolites=['NAA', 'Cr'], num_coils=4, coil_fshift=True, apodize=1.0, zero_fill=4096))
+    eq = sm.compact(m, labels=False)
+    tex = sm.latex(eq, False)[0]
+    assert eq.tag == '1' and tex.startswith(r'F(\omega) = ') and 'f(t)' not in tex
+    assert tex.index('zeroFill') < tex.index('Coil') < tex.index('basisfcn')
+    doc = sm.latex_document(m, True, one_equation=True)
+    assert r'\tag{1}' in doc and r'\tag{1a}' not in doc

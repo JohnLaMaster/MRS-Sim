@@ -141,6 +141,7 @@ class PhysicsModel(nn.Module):
                    spectralwidth=None,
                    wrt_metab: str='PCr', 
                    snr_metab: str=None,
+                   snr_part: str='real',
                   ) -> tuple:
         # # Sort metabs and group met vs mm/lip
         # print('PM.intialize.metab: ',metab) # correct
@@ -156,6 +157,9 @@ class PhysicsModel(nn.Module):
         self._basis_metab = []
         self.wrt_metab = wrt_metab
         self.snr_metab = snr_metab if not isinstance(snr_metab, type(None)) else wrt_metab
+        # JTL 29.12.26: SNR signal from the real part or the magnitude of the 
+        # spectrum; snr_metab='all' uses the whole spectrum (every component)
+        self.snr_part = snr_part
 
         # print('self._metab: {}, l: {}, self.MM: {}'.format(self._metab, l, self.MM))
 
@@ -586,7 +590,12 @@ class PhysicsModel(nn.Module):
                     fid: torch.Tensor, 
                     hz: int=4,
                    ) -> torch.Tensor:
-        exp = torch.exp(-self.t * hz).t()
+        # JTL 29.12.26: hz is the line broadening in Hz (FWHM of the Lorentzian 
+        # it adds), as in FID-A, Osprey and jMRUI: exp(-pi * hz * t). 
+        # exp(-t * hz) used hz as a decay rate (1/s), i.e. pi times less 
+        # broadening than the name says. 
+        # exp = torch.exp(-self.t * hz).t()
+        exp = torch.exp(-PI * self.t * hz).t()
         for _ in range(fid.ndim - exp.ndim): exp = exp.unsqueeze(0)
         return fid * exp.expand_as(fid)
 
@@ -1067,11 +1076,23 @@ class PhysicsModel(nn.Module):
         mx_values is calculated for the snr_metab, and defaults to wrt_metab if not specified.
         """
         l = len(self._metab) - self.MM if self.MM else len(self._metab)
-        index = [self.index[m.lower()] for m in self.snr_metab.split(',')]
-        
-        mx_values = torch.amax(
-            Fourier_Transform(fid)[...,tuple(index),0,:].unsqueeze(-2).sum(dim=-3), 
-                dim=-1, keepdims=True)
+        # index = [self.index[m.lower()] for m in self.snr_metab.split(',')]
+        # 
+        # mx_values = torch.amax(
+        #     Fourier_Transform(fid)[...,tuple(index),0,:].unsqueeze(-2).sum(dim=-3), 
+        #         dim=-1, keepdims=True)
+        # JTL 29.12.26: same as above for the real part of one or more 
+        # metabolites; adds the whole spectrum and the magnitude
+        if self.snr_metab.lower() in ['all', 'spectrum']:
+            index = list(self.index['metabolites'])
+        else:
+            index = [self.index[m.lower()] for m in self.snr_metab.split(',')]
+        spec = Fourier_Transform(fid)[...,tuple(index),:,:].sum(dim=-3)
+        if self.snr_part=='magnitude':
+            spec = spec.pow(2).sum(dim=-2, keepdims=True).sqrt()
+        else:
+            spec = spec[...,0,:].unsqueeze(-2)
+        mx_values = torch.amax(spec, dim=-1, keepdims=True)
         
         fidSum = fid.sum(dim=-3) 
         spectral_fit = fidSum.clone()

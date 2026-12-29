@@ -136,6 +136,7 @@ class FitTab:
             with ui.column().classes('col-scroll gap-3').style('width: 340px; flex: none'):
                 self.left()
             with ui.column().classes('col-scroll gap-3').style('flex: 1; min-width: 0'):
+                self.progress()
                 with ui.column().classes('panel w-full gap-3'):
                     self.variables()
             with ui.column().classes('col-scroll gap-3').style('width: 440px; flex: none'):
@@ -198,14 +199,19 @@ class FitTab:
                     .tooltip('Fit the repetitions in rounds of 10 and stop once the 5 best distributions have '
                              'not changed for 3 rounds (never before 20 repetitions). Same result as the full '
                              'run when the ranking has settled; the log says how many repetitions were used.')
-            with ui.row().classes('w-full items-center justify-end gap-1 no-wrap') \
+            with ui.column().classes('w-full gap-1') \
                     .bind_visibility_from(f, 'early_stop', backward=lambda v: bool(v and f.get('bootstrap'))):
-                for key, default, tip, suf in (('es_round', 10, 'repetitions per round between checks', 'reps'),
-                                               ('es_patience', 3, 'rounds without a change before stopping', 'rounds'),
-                                               ('es_min', 20, 'never stop before this many repetitions', 'min')):
-                    ui.number(value=f.setdefault(key, default), min=1, format='%.0f', suffix=suf,
-                              on_change=lambda e, key=key: e.value and f.__setitem__(key, int(e.value))) \
-                        .props('dense outlined').style('width: 96px').tooltip(tip)
+                ui.label('Early-stopping criteria').classes('muted').style('font-size: 11px; font-weight: 600')
+                with ui.row().classes('w-full items-end justify-between gap-1 no-wrap'):
+                    for key, default, tip, cap, suf in (
+                            ('es_round', 10, 'repetitions per round between checks', 'Round size', 'reps'),
+                            ('es_patience', 3, 'rounds without a change before stopping', 'Patience', 'rounds'),
+                            ('es_min', 20, 'never stop before this many repetitions', 'Minimum', 'reps')):
+                        with ui.column().classes('gap-1'):
+                            ui.label(cap).classes('muted').style('font-size: 11px')
+                            ui.number(value=f.setdefault(key, default), min=1, format='%.0f', suffix=suf,
+                                      on_change=lambda e, key=key: e.value and f.__setitem__(key, int(e.value))) \
+                                .props('dense outlined').style('width: 96px').tooltip(tip)
             with line('Timeout'):
                 ui.label('Timeout per fit')
                 ui.number(value=f['timeout'], min=1, format='%.0f', suffix='s',
@@ -225,6 +231,17 @@ class FitTab:
             ui.label('Amplitudes, linewidths and SNR are always fitted with non-negative candidates.') \
                 .classes('muted').style('font-size: 11px')
 
+    @ui.refreshable_method
+    def ties_note(self):
+        if not self.f.get('ties'):
+            return
+        ties = self.design_ties()
+        text = ', '.join(f"{t.get('name')} = {' + '.join(t['members'])} ({t.get('mode') or 'split'})" for t in ties) \
+            if ties else 'none yet: add them under Combined metabolites on the Design tab'
+        ui.label(f'Ties: {text}').classes('muted').style('font-size: 11px')
+
+    def progress(self):
+        """Fit button, progress and log (top of the main column)."""
         with ui.column().classes('panel w-full gap-2'):
             with ui.row().classes('w-full justify-between'):
                 self.prog_label = ui.label('idle').classes('muted')
@@ -239,15 +256,6 @@ class FitTab:
 
     def design_ties(self) -> list:
         return [t for t in ((self.s.cfg.get('sampling') or {}).get('ties') or []) if len(t.get('members') or []) > 1]
-
-    @ui.refreshable_method
-    def ties_note(self):
-        if not self.f.get('ties'):
-            return
-        ties = self.design_ties()
-        text = ', '.join(f"{t.get('name')} = {' + '.join(t['members'])} ({t.get('mode') or 'split'})" for t in ties) \
-            if ties else 'none yet: add them under Combined metabolites on the Design tab'
-        ui.label(f'Ties: {text}').classes('muted').style('font-size: 11px')
 
     @ui.refreshable_method
     def custom_row(self):

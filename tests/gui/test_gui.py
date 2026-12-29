@@ -135,8 +135,8 @@ async def test_artifact_panels_and_series_tab(user: User):
     await user.should_see('MRSsynMRS')
     user.find(marker='art-apodize').click()
     await asyncio.sleep(0.2)
-    assert s.cfg['apodize'] == 4.0
-    await user.should_see('Decay rate T_L')
+    assert s.cfg['apodize'] == 1.0
+    await user.should_see('Line broadening')
     for el in user.find(marker='apodize-rate').elements:
         el.value = 2.5
     assert s.cfg['apodize'] == 2.5
@@ -178,3 +178,34 @@ async def test_ties_units_and_settings_placement(user: User):
     for el in user.find(marker='snr-combo').elements:
         el.value = 'transient'
     assert s.cfg['snr_combo'] == 'transient'
+
+
+async def test_run_tab_exports_and_report_reference(user: User):
+    s = gui_app.STATE
+    s.load(REPO / 'src' / 'config' / 'cows_withMM_ALL.json')
+    s.cfg.update(crlb=False, magnitude=False)
+    gui_app.register()
+    await user.open('/?tab=run')
+    await user.should_see('Magnitude spectra')
+    for key in ('crlb', 'magnitude'):
+        for el in user.find(marker=f'export-{key}').elements:
+            el.value = True
+    assert s.cfg['crlb'] and s.cfg['magnitude'] and 'crlb_cfg' in s.cfg
+    await user.should_see('Synthetic Data in MRS (MRSsynMRS)')     # the report is on by default
+    for el in user.find(marker='export-report').elements:
+        el.value = False
+    await asyncio.sleep(0.2)
+    await user.should_not_see('Synthetic Data in MRS (MRSsynMRS)')
+
+
+async def test_signal_model_compact(user: User):
+    s = gui_app.STATE
+    s.load(REPO / 'src' / 'config' / 'cows_withMM_ALL.json')
+    s.cfg.update(num_coils=4)
+    gui_app.register()
+    await user.open('/?tab=design')
+    for el in user.find(marker='sm-compact').elements:
+        el.value = True
+    await asyncio.sleep(0.2)
+    html = user.find(marker='signal-model').elements.pop().content
+    assert '(1)' in html and '(1a)' not in html

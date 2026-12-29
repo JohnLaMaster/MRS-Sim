@@ -54,7 +54,8 @@ def prepare(config_file):
                   spectralwidth=config.spectralwidth,
                 #   snr_metab=config.snr_metab,
                   wrt_metab=config.wrt_metab,
-                  snr_metab=config.snr_metab,)
+                  snr_metab=config.snr_metab,
+                  snr_part=getattr(config, 'snr_part', 'real'),)
     config.header = pm.header
 
     # print(pm.index)
@@ -222,6 +223,8 @@ def simulate(inputs, args=None, progress=None):
             print('new_path: ',new_path)
             if getattr(config, 'NIfTIMRS', False):
                 save2nifti.forward(datapath=new_path)
+                # JTL 29.12.26: NIfTI-MRS only (config save_mat: false): the .mat was the converter's input
+                if not getattr(config, 'save_mat', True): os.remove(new_path)
             first = True
             counter += 1
             print('>>> ** {} ** <<<'.format(counter))
@@ -241,4 +244,6 @@ def simulate(inputs, args=None, progress=None):
             print('new_path: ',new_path)
             if getattr(config, 'NIfTIMRS', False):
                 save2nifti.forward(datapath=new_path)
+                # JTL 29.12.26: NIfTI-MRS only (config save_mat: false): the .mat was the converter's input
+                if not getattr(config, 'save_mat', True): os.remove(new_path)
     return path

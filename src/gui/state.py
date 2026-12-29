@@ -180,7 +180,15 @@ class AppState:
         if label in self.overrides:
             name = next(iter(self.overrides[label]))
             return 'Fixed' if name == 'fixed' else 'Distribution'
-        return 'Copula' if label in self.copula else 'Default'
+        return 'Copula' if self.copula_spec(label) else 'Default'
+
+    def copula_spec(self, label: str):
+        """The copula's spec for a label; 'SNR' is the copula's <metabolite>_SNR (e.g. Cr_SNR)."""
+        if label in self.copula:
+            return self.copula[label]
+        if label == 'SNR':
+            return next((v for k, v in self.copula.items() if k.endswith('_SNR')), None)
+        return None
 
     def basis(self) -> dict:
         return basis_info(self.cfg.get('PM_basis_set', ''))

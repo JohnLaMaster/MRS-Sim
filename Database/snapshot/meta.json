@@ -1,36 +1,87 @@
 {
- "synced": "2026-12-23 13:49",
+ "synced": "2026-12-29 17:25",
  "sheets": {
   "metabolites": {
    "title": "1H Metabolite Descriptions",
    "url": "https://docs.google.com/spreadsheets/d/e/2PACX-1vTFxppt3G4ZP4mQ9Il14yua0uN5AYPxJzMJnfNRVllg6k6dF24pwMSSxK9Mz2XJefZfPaepd4MQpOiA/pubhtml?gid=1730619270&single=true",
    "rows": 207,
    "name_lines": {
+    "Glucose                           36% / 64% α/β-anomer": [
+     "Glucose",
+     "36% / 64% α/β-anomer"
+    ],
+    "Glutathione": [
+     "Glutathione"
+    ],
     "Water": [
      "Water"
     ],
-    "Aspartate": [
-     "Aspartate"
+    "Acetate": [
+     "Acetate"
     ],
-    "Glucose, α-anomer (36% = 0.36 protons)": [
-     "Glucose, α-anomer",
-     "(36% = 0.36 protons)"
+    "scyllo-Inositol": [
+     "scyllo-Inositol"
     ],
-    "Lactate": [
-     "Lactate"
+    "Glycerophospho- choline": [
+     "Glycerophospho-",
+     "choline"
+    ],
+    "Phenylalanine": [
+     "Phenylalanine"
+    ],
+    "Ethanolamine": [
+     "Ethanolamine"
+    ],
+    "N-acetylaspartate": [
+     "N-acetylaspartate"
     ],
     "Creatine": [
      "Creatine"
     ],
+    "Taurine": [
+     "Taurine"
+    ],
+    "Tryptophan": [
+     "Tryptophan"
+    ],
+    "Glutamate": [
+     "Glutamate"
+    ],
+    "Threonine": [
+     "Threonine"
+    ],
+    "Pyruvate": [
+     "Pyruvate"
+    ],
+    "Serine": [
+     "Serine"
+    ],
+    "Alanine": [
+     "Alanine"
+    ],
+    "Tyrosine": [
+     "Tyrosine"
+    ],
+    "Phosphorylcholine": [
+     "Phosphorylcholine"
+    ],
+    "Phosphoethanolamine": [
+     "Phosphoethanolamine"
+    ],
+    "myo-Inositol": [
+     "myo-Inositol"
+    ],
+    "γ-Aminobutyric acid": [
+     "γ-Aminobutyric acid"
+    ],
+    "Glutamine": [
+     "Glutamine"
+    ],
     "Phosphocreatine": [
      "Phosphocreatine"
     ],
-    "Glucose, β-anomer (64% = 0.64 protons)": [
-     "Glucose, β-anomer",
-     "(64% = 0.64 protons)"
-    ],
-    "Choline": [
-     "Choline"
+    "Glycine": [
+     "Glycine"
     ],
     "alpha-Hydroxyglutarate 2-Hydroxyglutarate [1]": [
      "alpha-Hydroxyglutarate",
@@ -39,96 +90,44 @@
     "Cystathione [12+1]": [
      "Cystathione [12+1]"
     ],
-    "N-acetylaspartate": [
-     "N-acetylaspartate"
-    ],
-    "Serine": [
-     "Serine"
-    ],
-    "Tryptophan": [
-     "Tryptophan"
-    ],
-    "Threonine": [
-     "Threonine"
-    ],
     "Glycerol": [
      "Glycerol"
     ],
-    "Phosphorylcholine": [
-     "Phosphorylcholine"
+    "Lactate": [
+     "Lactate"
     ],
-    "Ascorbic Acid": [
-     "Ascorbic Acid"
-    ],
-    "Phenylalanine": [
-     "Phenylalanine"
-    ],
-    "Ethanolamine": [
-     "Ethanolamine"
-    ],
-    "γ-Aminobutyric acid": [
-     "γ-Aminobutyric acid"
-    ],
-    "Tyrosine": [
-     "Tyrosine"
-    ],
-    "Acetate": [
-     "Acetate"
-    ],
-    "Valine": [
-     "Valine"
-    ],
-    "Pyruvate": [
-     "Pyruvate"
-    ],
-    "Glucose                           36% / 64% α/β-anomer": [
-     "Glucose",
-     "36% / 64% α/β-anomer"
-    ],
-    "Glutamine": [
-     "Glutamine"
-    ],
-    "Alanine": [
-     "Alanine"
-    ],
-    "scyllo-Inositol": [
-     "scyllo-Inositol"
-    ],
-    "Taurine": [
-     "Taurine"
-    ],
-    "Glycerophospho- choline   2-2' is stored as 1'-1'": [
-     "Glycerophospho-",
-     "choline",
-     "2-2' is stored as 1'-1'"
-    ],
-    "Succinate": [
-     "Succinate"
-    ],
-    "Glycine": [
-     "Glycine"
-    ],
-    "Citrate [12+2]": [
-     "Citrate [12+2]"
+    "Choline": [
+     "Choline"
     ],
     "Homocarnosine": [
      "Homocarnosine"
     ],
-    "Phosphoethanolamine": [
-     "Phosphoethanolamine"
+    "Citrate [12+2]": [
+     "Citrate [12+2]"
     ],
-    "myo-Inositol": [
-     "myo-Inositol"
+    "Glucose, α-anomer (36% = 0.36 protons)": [
+     "Glucose, α-anomer",
+     "(36% = 0.36 protons)"
     ],
-    "Glutamate": [
-     "Glutamate"
+    "Glucose, β-anomer (64% = 0.64 protons)": [
+     "Glucose, β-anomer",
+     "(64% = 0.64 protons)"
+    ],
+    "Aspartate": [
+     "Aspartate"
     ],
     "N-acetylaspartyl- glutamate": [
      "N-acetylaspartyl-",
      "glutamate"
     ],
-    "Glutathione": [
-     "Glutathione"
+    "Ascorbic Acid": [
+     "Ascorbic Acid"
+    ],
+    "Valine": [
+     "Valine"
+    ],
+    "Succinate": [
+     "Succinate"
     ]
    }
   },
@@ -191,7 +190,7 @@
   },
   "6": {
    "nucleus": "¹H",
-   "text": "Gudmundson, A. T., Koo, A., Virovka, A., Amirault, A. L., Soo, M., Cho, J. H., Oeltzschner, G., Edden, R. A. E., & Stark, C. E. L. (2023). Meta-analysis and open-source database for in vivo brain Magnetic Resonance spectroscopy in health and disease. Analytical Biochemistry, 676, 115227. Https://doi.org/10.1016/j.ab.2023.115227",
+   "text": "Gudmundson, A. T., Koo, A., Virovka, A., Amirault, A. L., Soo, M., Cho, J. H., Oeltzschner, G., Edden, R. A. E., & Stark, C. E. L. (2023). Meta-analysis and open-source database for in vivo brain Magnetic Resonance spectroscopy in health and disease. Analytical Biochemistry, 676, 115227. https://doi.org/10.1016/j.ab.2023.115227",
    "doi": "10.1016/j.ab.2023.115227",
    "key": "db6_Gudmundson_2023"
   },
@@ -276,6 +275,7 @@
  },
  "builtin": {
   "mrssim": "LaMaster_2025",
+  "synmrs": "LaMaster_2026",
   "osprey": "Oeltzschner_2020",
   "augmentrum": "LaMaster_Augmentrum"
  }

@@ -33,7 +33,7 @@ class SeriesTab:
         with ui.column().classes('w-full gap-2') as box:
             with ui.row().classes('w-full items-center justify-between'):
                 ui.label('Spectral series').classes('label-caps')
-                ui.label('Beta').classes('badge-planned')
+                ui.label('Alpha').classes('badge-planned')
             ui.label('This config is the series reference. Every sampled draw is simulated again with each basis '
                      'set below (multi-TE, flip angle, …): concentrations, line widths, shifts, phases and SNR are '
                      'shared.').classes('muted').style('font-size: 12px')

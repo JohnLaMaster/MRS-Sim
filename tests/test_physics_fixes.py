@@ -61,3 +61,21 @@ def test_frequency_shift_keeps_the_parameters():
 
 def test_zero_fill():
     assert PM.zero_fill(fid=fid(), fill=2 * L).shape[-1] == 2 * L
+
+
+def test_snr_reference_options():
+    base = {k: v for k, v in CFG.items() if k not in ('param_distributions', 'corr_matrix')}   # no copula SNR
+    base.update(num_coils=1, totalEntries=2)
+    out = {}
+    for metab, part in (('Cr', 'real'), ('Cr', 'magnitude'), ('all', 'real')):
+        b = engine.build(dict(base, snr_metab=metab, snr_part=part))
+        pm = b[3]
+        fid = pm.modulate(fids=pm.syn_basis_fids, params=torch.ones(1, len(b[5]['metabolites'])))
+        out[(metab, part)] = float(pm.line_summing(fid=fid, params=None, mm=pm.MM)[2].squeeze())
+    assert out[('Cr', 'magnitude')] >= out[('Cr', 'real')] > 0
+    assert out[('all', 'real')] > out[('Cr', 'real')]
+
+
+def test_copula_snr_sets_the_definition():
+    rc = engine.runtime_config(dict(CFG, snr_metab='all', snr_part='magnitude'))
+    assert (rc['snr_metab'], rc['snr_part']) == ('Cr', 'real')    # the COWS copula samples Cr_SNR

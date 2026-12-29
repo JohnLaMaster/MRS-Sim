@@ -103,6 +103,10 @@ def runtime_config(cfg: dict) -> dict:
         cfg.pop('resWater_cfg', None)
     cfg.setdefault('NIfTIMRS', False)
     cfg.setdefault('drop_prob', 0.0)
+    cfg.setdefault('snr_metab', None)   # None: the model uses wrt_metab
+    met = copula_snr_metab(cfg)
+    if met:   # the copula's SNR was measured on this metabolite (real part): simulate the same definition
+        cfg['snr_metab'], cfg['snr_part'] = met, 'real'
     if cfg.get('coil_phi1'):
         cfg.setdefault('parameters', {}).setdefault('coil_phi1', list(COIL_PHI1_DEFAULT))
     pars = cfg.get('parameters') or {}
@@ -143,6 +147,35 @@ def _sampling_section(cfg: dict) -> dict:
         lo, hi = cfg['snr']
         s['parameters']['SNR'] = {'uniform': {'loc': lo, 'scale': hi - lo}}
     return s
+
+
+def copula_snr_label(cfg: dict):
+    """The copula's SNR label (e.g. Cr_SNR) when the copula supplies the SNR, else None."""
+    s = _sampling_section(cfg)
+    cop = s.get('copula') or {}
+    if 'SNR' in s['parameters'] or not cop.get('distributions'):
+        return None
+    try:
+        with open(cop['distributions']) as f:
+            keys = list(json.load(f))
+    except (OSError, ValueError):
+        return None
+    return next((k for k in keys if k.endswith('_SNR')), None)
+
+
+def copula_snr_metab(cfg: dict):
+    """The metabolite(s) of the copula's SNR in this config's names (Cr_SNR -> 'Cr'; tCr -> 'Cr,PCr')."""
+    label = copula_snr_label(cfg)
+    if not label:
+        return None
+    met = label[:-len('_SNR')]
+    names = {m.lower(): m for m in cfg.get('metabolites') or []}
+    if met.lower() in names:
+        return names[met.lower()]
+    parts = {'tcr': ('cr', 'pcr'), 'tnaa': ('naa', 'naag'), 'tcho': ('gpc', 'pch')}.get(met.lower())
+    if parts and all(p in names for p in parts):
+        return ','.join(names[p] for p in parts)
+    return None
 
 
 def copula_ties(cop) -> list:
@@ -494,7 +527,7 @@ def run(cfg: dict, savedir: str, totalEntries: int = None, stepSize: int = 1000,
             json.dump(series, f, indent=2)
     try:
         from .database import write_bib
-        log(f'references.bib: {write_bib(cfg, os.path.join(savedir, "references.bib"))} entries')
+        log(f'references.bib: {write_bib(cfg, os.path.join(savedir, "references.bib"), report=report)} entries')
     except Exception as e:  # noqa: BLE001  (no database snapshot: the dataset is still fine)
         log(f'references.bib not written: {e}')
     with open(os.path.join(savedir, 'parameter_summary.json'), 'w') as f:

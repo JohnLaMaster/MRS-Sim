@@ -169,7 +169,7 @@ class DatabaseTab:
                     .props('dense outlined clearable debounce=250').style('width: 170px')
                 ui.switch('In basis set', value=self.in_basis_only, on_change=self.set_in_basis).props('dense')
             self.table_html = ui.html(self.table(), sanitize=False).classes('w-full') \
-                .style('overflow: auto; border: 1px solid var(--border); border-radius: 9px; max-height: calc(100vh - 230px)')
+                .style('overflow: auto; border: 1px solid var(--border); border-radius: 9px; max-height: calc(100vh - 250px)')
             self.table_html.on('click', self.row_clicked, js_handler=(
                 '(e) => { const tr = e.target.closest("tr[data-m]"); if (tr) emit(Number(tr.dataset.m)); }'))
             ui.label('Each column names its source (Citations sheet). "Recommended" ranges are derived from the '
@@ -295,7 +295,7 @@ class DatabaseTab:
                 'font-family:"JetBrains Mono",monospace}</style>'
                 f'<table class="gt"><thead><tr>{head}</tr></thead><tbody>{rows}</tbody></table>', sanitize=False) \
             .classes('w-full').style('overflow: auto; border: 1px solid var(--border); border-radius: 9px; '
-                                     'max-height: calc(100vh - 190px)')
+                                     'max-height: calc(100vh - 210px)')
 
     # ------------------------------------------------------------------ right
     def met(self):
@@ -347,7 +347,7 @@ class DatabaseTab:
                 ui.label(m['name']).classes('text-base font-semibold')
                 ui.label(f'{name} · {"in basis set" if inb else "not in basis set"}') \
                     .classes('mono').style(f'color: {"var(--accent)" if inb else "var(--muted)"}; font-size: 11px')
-            self.plot = ui.plotly(self.sticks(m)).classes('w-full').style('height: 230px')
+            self.plot = ui.plotly(self.sticks(m)).classes('w-full').style('height: 195px')
             sv = self.stick_variant()
             ui.label(f'First-order multiplets, {self.LINEWIDTH_HZ:g} Hz lines at {self.s.carrier_MHz():.1f} MHz; '
                      f'areas ∝ protons per group · δ: {db.variant_name(sv, "shift") if sv else "—"}') \
@@ -499,7 +499,7 @@ class DatabaseTab:
         c = theme.colors(self.s.dark, self.s.accent)
         mhz = self.s.carrier_MHz() or 123.2
         lines = self.lines(m)
-        lay = theme.plot_layout(self.s.dark, self.s.accent, height=230, margin=dict(l=12, r=12, t=8, b=40),
+        lay = theme.plot_layout(self.s.dark, self.s.accent, height=195, margin=dict(l=12, r=12, t=8, b=40),
                                 xaxis=dict(title='Chemical Shift (δ) (ppm)', autorange=False, gridcolor=c['grid'],
                                            zeroline=False),
                                 yaxis=dict(visible=False, fixedrange=True))

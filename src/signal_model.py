@@ -91,29 +91,33 @@ def model(cfg: dict, fitted: dict | None = None) -> dict:
     if transients:
         args = [r'f(t)']
         if _on(cfg, 'noise', True):
-            args.append(r'\overbrace{\mathrm{snr}_c^{\phantom{n}}}^{\text{noise}}')   # phantom: overbrace level with 'drifts'
+            args.append(_over(r'\mathrm{snr}_c^{\phantom{n}}', 'noise'))   # phantom: brace level with 'drifts'
             where.append((r'\mathrm{snr}_c', 'transient SNR scaling'))
         if _on(cfg, 'coil_sens'):
-            args.append(r'\overbrace{\mathrm{sens}_c^{\phantom{n}}}^{\text{sensitivity}}')
+            args.append(_over(r'\mathrm{sens}_c^{\phantom{n}}', 'sensitivity'))
             where.append((r'\mathrm{sens}_c', 'coil sensitivities'))
         drift = [x for flag, x in (('coil_fshift', r'\Delta f_c'), ('coil_phi0', r'\Delta\phi_{0,c}'),
                                    ('coil_phi1', r'\Delta\phi_{1,c}')) if _on(cfg, flag)]
         if drift:
-            args.append(r'\overbrace{' + ', '.join(drift) + r'}^{\text{drifts}}')
+            args.append(_over(', '.join(drift), 'drifts'))
             where += [(x, d) for x, d in ((r'\Delta f_c', 'frequency drifts of the transients'),
                                           (r'\Delta\phi_{0,c}', 'zero-order phase drifts of the transients'),
                                           (r'\Delta\phi_{1,c}', 'first-order phase drifts of the transients'))
                        if x in drift]
         c = int(cfg.get('num_coils') or 2)
-        eqs.append(Equation('', 'f(t)', [[Term(r'\mathrm{Coil}_0^{C}\!\left(' + ', '.join(args) + r'\right)',
-                                                 'coil artifacts', 'transients')]]))
+        # the 'coil artifacts' brace spans only what is specific to the transients, not f(t)
+        coil = ', '.join(args[1:])
+        if coil:
+            coil = r'\underbrace{' + coil + r'}_{\text{coil artifacts}}'
+        eqs.append(Equation('', 'f(t)', [[Term(r'\mathrm{Coil}_0^{C}\!\left(' + ', '.join([args[0]] + ([coil] if coil else []))
+                                                 + r'\right)', None, 'transients')]]))
         where.append(('C', f'number of transients ({c})'))
 
     # ---- (1c): spectrum
     inner = r'f(t)'
     if _on(cfg, 'apodize'):
         inner = r'\underbrace{f(t)\, e^{-t T_L}}_{\text{apodize}}'
-        where.append(('T_L', 'apodization'))
+        where.append(('T_L', f'apodization rate, π × the line broadening ({cfg.get("apodize")} Hz)'))
     if _on(cfg, 'zero_fill'):
         inner = rf'\mathrm{{zeroFill}}\!\left({inner}, \mathrm{{len}}\right)'
         where.append((r'\mathrm{len}', f'zero-filled length ({cfg.get("zero_fill")} points)'))
@@ -129,6 +133,12 @@ def model(cfg: dict, fitted: dict | None = None) -> dict:
         notes.append('A copula is selected. Its fit-parameter files do not record their signal model yet, so the '
                       'model follows the selected artifacts and components.')
     return {'equations': eqs, 'where': where, 'notes': notes, 'source': source, 'components': comps}
+
+
+def _over(body: str, label: str) -> str:
+    """An overbrace label; the y phantom gives every label the same depth, so labels with and without
+    descenders (sensitivity / noise) sit at the same height."""
+    return r'\overbrace{' + body + r'}^{\text{' + label + r'}\vphantom{y}}'
 
 
 def _group(tex: str, i: int) -> int:
@@ -183,6 +193,15 @@ def width(eq: Equation, labels: bool = True) -> float:
     return 6 + sum(max(vis(t.tex), 0.6 * len(t.label) if labels and t.label else 0) for line in eq.lines for t in line)
 
 
+def compact(m: dict, labels: bool = True) -> Equation:
+    """Eq. 1a-1c nested into one: each equation's f(t) replaced by the one before (tag '1')."""
+    bodies = [latex(eq, labels, one_line=True)[0].split(' = ', 1)[1] for eq in m['equations']]
+    cur = bodies[0]
+    for b in bodies[1:]:
+        cur = b.replace('f(t)', cur, 1)
+    return Equation('1', m['equations'][-1].lhs, [[Term(cur)]])
+
+
 LATEX_ONE_LINE = 70   # .tex export: an equation wider than this (see width) keeps its line break
 
 
@@ -194,15 +213,16 @@ def mathml(tex: str, block: bool = True) -> str:
     return convert(tex, display='block').replace('display="block"', 'display="inline" style="math-style: normal"', 1)
 
 
-def latex_document(m: dict, labels: bool = True) -> str:
-    """The equations as a LaTeX snippet (amsmath align, tags 1a, 1b[, 1c]), with the symbols as comments."""
+def latex_document(m: dict, labels: bool = True, one_equation: bool = False) -> str:
+    """The equations as a LaTeX snippet (amsmath align, tags 1a, 1b[, 1c]; one_equation: the nested
+    Eq. 1), with the symbols as comments."""
     lines = ['% Signal model simulated by MRS-Sim (notation of LaMaster et al., NMR Biomed 2025, '
              'doi:10.1002/nbm.70130, Eq. 1)',
              f'% Source: {m["source"]}. Components (N = {len(m["components"])}): {", ".join(m["components"])}',
              '% Requires \\usepackage{amsmath}', r'\begin{align}']
     rows = []
-    for eq in m['equations']:
-        parts = latex(eq, labels, one_line=width(eq, labels) <= LATEX_ONE_LINE)
+    for eq in ([compact(m, labels)] if one_equation else m['equations']):
+        parts = latex(eq, labels, one_line=one_equation or width(eq, labels) <= LATEX_ONE_LINE)
         for i, tex in enumerate(parts):
             if i == 0:
                 tex = tex.replace(f'{eq.lhs} = ', f'{eq.lhs} &= ', 1)

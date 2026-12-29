@@ -52,7 +52,8 @@ body {{ background: var(--bg); color: var(--text); font-family: Inter, system-ui
 .tabbar .q-tab--active {{ background: var(--panel); color: var(--text); }}
 .tabbar .q-tab__indicator {{ display: none; }}
 .q-tab-panels, .q-tab-panel {{ background: transparent !important; padding: 0 !important; }}
-.workspace {{ height: calc(100vh - 104px); overflow: hidden; }}
+/* header 56 + tab padding 2 x 16 + footer 28 + a few px of rounding: the page itself never scrolls */
+.workspace {{ height: calc(100vh - 124px); overflow: hidden; }}
 .col-scroll {{ overflow-y: auto; max-height: 100%; }}
 .ptable td, .ptable th {{ padding: 5px 10px; border-top: 1px solid var(--border); vertical-align: middle; }}
 .ptable th {{ background: var(--raised); color: var(--muted); font-weight: 600; text-align: left; border-top: 0; }}

@@ -49,6 +49,7 @@ QUANTITIES = [  # key, header test, label, unit
 # References MRS-Sim adds itself (resolved at sync time like the database's)
 BUILTIN_REFS = {
     'mrssim': {'doi': '10.1002/nbm.70130', 'label': 'MRS-Sim', 'why': 'simulator'},
+    'synmrs': {'doi': '10.1002/nbm.70427', 'label': 'Synthetic Data in MRS', 'why': 'MRSsynMRS report'},
     'osprey': {'doi': '10.1016/j.jneumeth.2020.108827', 'label': 'Osprey', 'why': 'fitted parameter distributions'},
     'augmentrum': {'doi': None, 'label': 'Augmentrum', 'why': 'Gaussian-copula sampling',
                    'bibtex': '@unpublished{LaMaster_Augmentrum,\n  author = {LaMaster, John and others},\n'
@@ -234,7 +235,9 @@ def sync(log=print, refresh=False) -> dict:
         meta['citations'][c['n']] = {'nucleus': c['nucleus'], 'text': c['text'], 'doi': c['doi'], 'key': key}
     for k, r in BUILTIN_REFS.items():
         b = r.get('bibtex')
-        if r.get('doi'):
+        if r.get('doi') and not refresh and r['doi'].lower() in known:   # keep the snapshot's entry
+            b = known[r['doi'].lower()]
+        elif r.get('doi'):
             try:
                 b = fetch_bibtex(r['doi'])
                 b = tidy_bibtex(b, cite_key(b))
@@ -243,6 +246,11 @@ def sync(log=print, refresh=False) -> dict:
         if b:
             bib.append(b)
             meta['builtin'][k] = bib_key(b)
+    # JTL 29.12.26: entries already in references.bib are kept verbatim and in their order, so hand edits
+    # survive a sync (with refresh=False); only entries with new keys are appended
+    old = {} if refresh else bibliography()
+    new = {bib_key(b): b for b in bib}
+    bib = list(old.values()) + [b for k, b in new.items() if k not in old]
     (SNAP / 'references.bib').write_text('\n\n'.join(bib) + '\n')
     (SNAP / 'meta.json').write_text(json.dumps(meta, indent=1, ensure_ascii=False))
     load.cache = None
@@ -686,9 +694,9 @@ def d_from_T2(T2_ms: float) -> float:
     return max(1000.0 / T2_ms - BASIS_PREBROADENING, 0.0)
 
 
-def references_for(cfg: dict) -> list:
+def references_for(cfg: dict, report: bool = False) -> list:
     """The references a config's dataset should cite: [{key, label, why, bibtex, auto}].
-    MRS-Sim always; Augmentrum (and Osprey for the fitted distributions) with a copula; every database
+    MRS-Sim always; the synthetic-data reporting paper with the MRSsynMRS report; Augmentrum (and Osprey for the fitted distributions) with a copula; every database
     source behind a value sent from the Database tab (cfg['sampling']['provenance'])."""
     meta = load()['meta']
     bib = bibliography()
@@ -699,6 +707,8 @@ def references_for(cfg: dict) -> list:
         if key and key in bib and all(o['key'] != key for o in out):
             out.append({'key': key, 'label': label, 'why': why, 'bibtex': bib[key]})
     add(builtin.get('mrssim'), 'MRS-Sim', 'simulator')
+    if report:
+        add(builtin.get('synmrs'), 'Synthetic Data in MRS (MRSsynMRS)', 'MRSsynMRS report')
     s = cfg.get('sampling') or {}
     if s.get('copula'):
         add(builtin.get('augmentrum'), 'Augmentrum', 'Gaussian-copula sampling')
@@ -719,8 +729,8 @@ def references_for(cfg: dict) -> list:
     return out
 
 
-def write_bib(cfg: dict, path) -> int:
-    refs = [r for r in references_for(cfg) if r['selected']]
+def write_bib(cfg: dict, path, report: bool = False) -> int:
+    refs = [r for r in references_for(cfg, report) if r['selected']]
     Path(path).write_text('\n\n'.join(r['bibtex'] for r in refs) + '\n')
     return len(refs)
 
