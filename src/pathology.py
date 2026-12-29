@@ -62,7 +62,8 @@ POOLED_WITH = {'tNAA': 'NAA', 'tCr': 'Cre', 'tCho': 'GPC', 'Glx': 'Glu'}   # as 
 RENAME = {'Myo': 'm-Ins', 'Scy': 's-Ins'}                                    # paper name -> database name
 # Components the raw database reports unambiguously on their own (used by method='component').
 # "Cre" and "GPC" are not: many fits report Cr+PCr or GPC+PCh under these names.
-COMPONENT_OWN = {'NAA': 'NAA', 'Glu': 'Glu'}
+# PCh (also spelled PCho in the database) is listed for completeness; too few reports to pool so far.
+COMPONENT_OWN = {'NAA': ['NAA'], 'Glu': ['Glu'], 'PCh': ['PCh', 'PCho']}
 # Healthy values: database metabolite -> paper name (as reported; Cre and GPC may include PCr / PCh)
 HEALTHY_NAME = {'NAA': 'NAA', 'NAAG': 'NAAG', 'Glu': 'Glu', 'Gln': 'Gln', 'GABA': 'GABA', 'GSH': 'GSH',
                 'Asp': 'Asp', 'Asc': 'Asc', 'Gly': 'Gly', 'Lac': 'Lac', 'Tau': 'Tau', 'm-Ins': 'Myo',
@@ -237,11 +238,11 @@ def ratios(group: str, method: str = 'published') -> dict:
                       'effect': p.Effect, 'source': p.Metabolite, 'how': how}
     if method == 'component':
         comp = d['comparisons']
-        for m, name in COMPONENT_OWN.items():
-            r = pool(comp[(comp.group == group) & (comp.metabolite == name)])
+        for m, names in COMPONENT_OWN.items():
+            r = pool(comp[(comp.group == group) & comp.metabolite.isin(names)])
             if r:
-                out[m] = {'ratio': r[0], 'lo': r[1], 'hi': r[2], 'n': r[3], 'effect': r[4], 'source': name,
-                          'how': f'{name} reports only (recomputed)'}
+                out[m] = {'ratio': r[0], 'lo': r[1], 'hi': r[2], 'n': r[3], 'effect': r[4], 'source': names[0],
+                          'how': f'{names[0]} reports only (recomputed)'}
     return out
 
 

@@ -42,3 +42,15 @@ def test_healthy_and_scale():
 def test_pathologies():
     p = pa.pathologies()
     assert len(p) == 25 and any(x[0] == 'Dementia' for x in p)
+
+
+def test_names_map_to_basis_components():
+    from src import database as db
+    mets = {m['abbr']: m for m in db.load()['metabolites']}
+    for comps, abbr, want in ((['fCho', 'GPC'], 'Ch', 'fCho'), (['Cho'], 'Ch', 'Cho'), (['PCho'], 'PCh', 'PCho'),
+                              (['mI'], 'm-Ins', 'mI'), (['sI'], 's-Ins', 'sI'), (['twohg'], '2HG', 'twohg'),
+                              (['glycerol'], 'Glyce', 'glycerol'), (['Gly'], 'Gly', 'Gly')):
+        assert db.mrssim_name(mets[abbr], comps) == want, (abbr, comps)
+    assert db.mrssim_name(mets['Glyce'], ['Gly']) != 'Gly'     # glycerol is not glycine
+    used = set(sum(pa.COMPOSITES.values(), [])) | set(pa.RENAME.values()) | set(pa.HEALTHY_NAME) | set(pa.COMPONENT_OWN)
+    assert used <= set(mets)

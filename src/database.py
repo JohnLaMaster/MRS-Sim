@@ -579,22 +579,60 @@ def abbreviations() -> dict:
     return out
 
 
+# Names that mean the same metabolite in the database, its abbreviations sheet, Gudmundson 2023, Osprey / FID-A /
+# LCModel basis sets and MRS-Sim. Fragments of a split basis function (Cr391 / CrNo391, PCr393 / PCrNo393) are
+# not listed: one database concentration cannot be sent to two components.
+ALIASES = [
+    ['Ch', 'Cho', 'fCho', 'Choline', 'FreeCho'],
+    ['PCh', 'PCho', 'PC', 'Phosphocholine', 'Phosphorylcholine'],
+    ['GPC', 'GPCho', 'Glycerophosphocholine'],
+    ['Cr', 'Cre', 'Creatine'],
+    ['PCr', 'PCre', 'Phosphocreatine'],
+    ['mI', 'm-Ins', 'mIns', 'Ins', 'Myo', 'myo-Inositol'],
+    ['sI', 's-Ins', 'sIns', 'Scy', 'Scyllo', 'scyllo-Inositol'],
+    ['2HG', '2-HG', 'twohg', 'aHG', 'alpha-Hydroxyglutarate', '2-Hydroxyglutarate'],
+    ['Ace', 'Act', 'Acetate'],
+    ['Asc', 'Ascorbate', 'Ascorbic Acid'],
+    ['Hom', 'HCar', 'Homocarnosine'],
+    ['PA', 'Phe', 'PAl', 'Phenyl', 'Phenylalanine'],
+    ['Try', 'Trp', 'Tryptophan'],
+    ['Tyr', 'Tyros', 'Tyrosine'],
+    ['Glyce', 'Glyc', 'Glycerol'],
+    ['Eth', 'EA', 'Ethanolamine'],
+    ['Cth', 'Cystat', 'Cystathionine', 'Cystathione'],
+    ['GlcA', 'Glca', 'alpha-Glucose'],
+    ['GlcB', 'Glcb', 'beta-Glucose'],
+    ['Water', 'H2O'],
+]
+_norm = lambda s: re.sub(r'[\s\-_]', '', (s or '').lower())  # noqa: E731
+ALIAS = {_norm(a): g for g in ALIASES for a in g}
+
+
+def show_abbr(abbr: str) -> str:
+    """An abbreviation as the GUI shows it: m-Ins, s-Ins -> mIns, sIns (the sheet's spelling stays the key)."""
+    return {'m-Ins': 'mIns', 's-Ins': 'sIns'}.get(abbr, abbr)
+
+
+def aliases(*names) -> list:
+    """Every name equivalent to any of names (the names themselves first)."""
+    out = [n for n in names if n]
+    for n in names:
+        out += [a for a in ALIAS.get(_norm(n), []) if a not in out]
+    return out
+
+
 def mrssim_name(met: dict, components=()) -> str:
-    """The MRS-Sim / basis-set name of a database metabolite, matched against the basis components."""
+    """The MRS-Sim / basis-set name of a database metabolite, matched against the basis components (by its
+    abbreviation, name, the abbreviations sheet and ALIASES). Not in the basis set: the usual MRS-Sim name."""
     abbr = abbreviations()
-    comps = {c.lower(): c for c in components}
-    norm = lambda s: re.sub(r'[\s\-]', '', (s or '').lower())  # noqa: E731
+    comps = {_norm(c): c for c in components}
     cands = [met['abbr'], met['name']]
-    for c in cands:
-        if c and c.lower() in comps:
-            return comps[c.lower()]
-        if norm(c) in abbr:
-            name = abbr[norm(c)]
-            return comps.get(name.lower(), name)
-    a = norm(met['abbr'])
-    for alias, name in (('mins', 'mI'), ('sins', 'sI')):
-        if a == alias:
-            return comps.get(name.lower(), name)
+    cands += [abbr[_norm(c)] for c in cands if _norm(c) in abbr]
+    for c in aliases(*cands):
+        if _norm(c) in comps:
+            return comps[_norm(c)]
+    for c in cands[2:] + aliases(met['abbr'])[1:2]:   # the sheet's abbreviation, else the first alias
+        return c
     return met['abbr']
 
 

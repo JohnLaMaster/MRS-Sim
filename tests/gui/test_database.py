@@ -55,6 +55,11 @@ async def test_pathology_send(user: User):
     assert u['loc'] == pytest.approx(2.465 * 0.8628, rel=1e-3)
     assert prov['NAA_ampl']['pathology'] == 'Dementia' and '6' in prov['NAA_ampl']['refs']
     assert 'Dementia' in prov['NAA_ampl']['variant']
+    assert 'fCho_ampl' in prov           # the database's Ch (Gudmundson's Cho) is the COWS basis' fCho
+    for el in user.find(marker='db-view').elements:   # and back to the NMR database
+        el.value = 'nmr'
+    await user.should_see('Sheets')
+    await user.should_see(marker='db-view')
 
 
 @pytest.mark.skipif(not (REPO / 'Database' / 'gudmundson2023' / 'meta.json').exists(), reason='no Gudmundson snapshot')

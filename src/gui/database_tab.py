@@ -70,7 +70,8 @@ class DatabaseTab:
     # ------------------------------------------------------------------ layout
     def build(self):
         with ui.row().classes('w-full workspace gap-3 no-wrap items-stretch'):
-            with ui.column().classes('col-scroll gap-3').style('width: 260px; flex: none'):
+            with ui.column().classes('col-scroll gap-3 no-wrap').style('width: 260px; flex: none'):
+                self.view_switch()   # outside the refreshables: always there, whichever view is shown
                 self.left()
             with ui.column().classes('col-scroll gap-3').style('flex: 1; min-width: 0'):
                 self.center()
@@ -86,7 +87,8 @@ class DatabaseTab:
     # ------------------------------------------------------------------ left
     def view_switch(self):
         ui.toggle({'nmr': 'NMR database', 'path': 'Pathologies'}, value=self.view, on_change=self.set_view) \
-            .props('dense no-caps unelevated toggle-color=primary spread').classes('src-toggle w-full').mark('db-view')
+            .props('dense no-caps unelevated toggle-color=primary spread').classes('src-toggle w-full') \
+            .style('flex: none; min-height: 30px').mark('db-view')
 
     def set_view(self, e):
         self.view = e.value
@@ -94,7 +96,6 @@ class DatabaseTab:
 
     @ui.refreshable_method
     def left(self):
-        self.view_switch()
         if self.view == 'path':
             self.path.left()
             return
@@ -246,12 +247,12 @@ class DatabaseTab:
             name, inb = self.basis_name(m)
             if self.in_basis_only and not inb:
                 continue
-            if qry and not any(qry in (x or '').lower() for x in (m['name'], m['abbr'], name)):
+            if qry and not any(qry in (x or '').lower() for x in (m['name'], m['abbr'], db.show_abbr(m['abbr']), name)):
                 continue
             for k, mo in enumerate(m['moieties']):
                 cls = ' '.join(c for c in ('grp' if k == 0 else '', 'sel' if i == self.sel else '') if c)
                 cells = [f'<td><b>{self.name_html(m)}</b></td>' if k == 0 else '<td></td>',
-                         f'<td class="mono">{_esc(m["abbr"]) if k == 0 else ""}</td>',
+                         f'<td class="mono">{_esc(db.show_abbr(m["abbr"])) if k == 0 else ""}</td>',
                          f'<td>{_esc(mo["group"] or "")}</td>']
                 for q, v in cols:
                     t = db.cell(mo['row'], v)

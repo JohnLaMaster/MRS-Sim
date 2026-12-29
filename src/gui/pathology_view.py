@@ -142,38 +142,45 @@ class PathologyView:
                 changed = sum(r['applied'] for r in rows)
                 ui.label(f'{changed} database metabolites change' if self.group else f'{len(rows)} metabolites') \
                     .classes('mono').style('color: var(--accent); font-size: 11px')
-            with ui.row().classes('w-full items-end gap-3'):
-                with ui.column().classes('gap-0'):
-                    ui.label('Healthy values' + (' to scale' if self.group else '')).classes('muted').style('font-size: 11px')
+            # every control: a caption on top, then a 40 px slot (the height of a dense select) centring the control,
+            # so captions line up and toggles / switches sit level with the selects
+            with ui.row().classes('w-full items-start gap-3'):
+                with self._control('Healthy values' + (' to scale' if self.group else '')):
                     ui.select(self.base_options(), value=self.base, on_change=lambda e: self._set('base', e.value)) \
                         .props('dense outlined options-dense').style('width: 280px').mark('path-base')
                 if self.base.startswith('gud:'):
-                    with ui.column().classes('gap-0'):
-                        ui.label('Range').classes('muted').style('font-size: 11px')
+                    with self._control('Range'):
                         ui.select({'sd': 'mean ± SD', '2sd': 'mean ± 2 SD', 'ci': '95 % CI of the mean'},
                                   value=self.spread, on_change=lambda e: self._set('spread', e.value)) \
                             .props('dense outlined options-dense').style('width: 170px')
                 if self.group:
-                    with ui.column().classes('gap-0'):
-                        ui.label('Scale by').classes('muted').style('font-size: 11px')
+                    with self._control('Scale by'):
                         ui.toggle({'mean': 'Mean ratio', 'ci': '95 % CI bounds'}, value=self.by,
                                   on_change=lambda e: self._set('by', e.value)) \
                             .props('dense no-caps unelevated toggle-color=primary').classes('src-toggle')
-                    with ui.column().classes('gap-0'):
-                        ui.label('Combined metabolites').classes('muted').style('font-size: 11px')
+                    with self._control('Combined metabolites'):
                         ui.select({'published': 'As published (composite ratio)',
-                                   'component': 'NAA, Glu from their own reports'},
+                                   'component': 'NAA, Glu, PCh from their own reports'},
                                   value=self.method, on_change=lambda e: self._set('method', e.value)) \
-                            .props('dense outlined options-dense').style('width: 250px') \
+                            .props('dense outlined options-dense').style('width: 270px') \
                             .tooltip('The paper pools tNAA with NAA and Glx with Glu. The second option pools only '
-                                     'the studies that report NAA (or Glu) on their own, when there are at least 3.')
-                    ui.switch('Only CI excluding 1', value=self.sig_only, on_change=lambda e: self._set('sig_only', e.value)) \
-                        .props('dense')
+                                     'the studies that report NAA, Glu or PCh on their own, when there are at least 3.')
+                    with self._control('Filter'):
+                        ui.switch('Only CI excluding 1', value=self.sig_only,
+                                  on_change=lambda e: self._set('sig_only', e.value)).props('dense')
             self.table_html = ui.html(self.table(rows), sanitize=False).classes('w-full') \
                 .style('overflow: auto; border: 1px solid var(--border); border-radius: 9px; max-height: calc(100vh - 290px)')
             self.table_html.on('click', self.row_clicked, js_handler=(
                 '(e) => { const tr = e.target.closest("tr[data-a]"); if (tr) emit(tr.dataset.a); }'))
             ui.label(self.footnote()).classes('muted').style('font-size: 11px')
+
+    @staticmethod
+    def _control(caption):
+        col = ui.column().classes('gap-0')
+        with col:
+            ui.label(caption).classes('muted').style('font-size: 11px; line-height: 16px')
+            slot = ui.row().classes('items-center no-wrap').style('height: 40px')
+        return slot
 
     def footnote(self):
         if not self.group:
@@ -196,21 +203,27 @@ class PathologyView:
                '.pt tbody tr td{border-top:1px solid var(--border)}'
                '.pt tr[data-a]{cursor:pointer}.pt tr[data-a]:hover td{background:color-mix(in srgb,var(--raised) 70%,transparent)}'
                '.pt tr.sel td{background:color-mix(in srgb,var(--accent) 14%,transparent)!important}'
-               '.pt .dim{color:var(--muted)}</style>')
-        g = _esc(self.group_name())
+               '.pt .ctr{text-align:center}.pt td.ctr.mono{font-family:"JetBrains Mono",monospace}'
+               '.pt td svg{display:inline-block;vertical-align:middle}'
+               '.pt .dim{color:var(--muted)}'
+               '.pt .pill{display:inline-block;padding:0 7px;border-radius:5px;font-size:11px;'
+               'border:1px solid var(--border);color:var(--muted)}'
+               '.pt .pill.on{color:var(--accent);border-color:color-mix(in srgb,var(--accent) 45%,transparent)}'
+               '</style>')
         if self.group:
-            head = ('<th>Metabolite</th><th>From</th><th class="num">Ratio</th><th class="num">95 % CI</th>'
-                    '<th class="num">Comparisons</th><th>Change (0.6 – 1.4)</th>'
-                    f'<th class="num">Healthy (mM)</th><th class="num">{g} (mM)</th><th>Basis set</th>')
+            head = ('<th>Metabolite</th><th class="ctr">Abbr.</th><th class="ctr">From</th><th class="ctr">Ratio</th>'
+                    '<th class="ctr">95 % CI</th><th class="ctr">Comparisons</th><th class="ctr">Change (0.6 – 1.4)</th>'
+                    '<th class="num">Healthy (mM)</th><th class="num">Pathology (mM)</th><th>Basis set</th>')
         else:
-            head = '<th>Metabolite</th><th>Source</th><th class="num">Low (mM)</th><th class="num">High (mM)</th>' \
+            head = '<th>Metabolite</th><th class="ctr">Abbr.</th><th>Source</th><th class="num">Low (mM)</th><th class="num">High (mM)</th>' \
                    '<th class="num">Typical (mM)</th><th>Basis set</th>'
         body = []
         for x in rows:
             m, r = x['m'], x['r']
             sel = ' class="sel"' if m['abbr'] == self.sel else ''
-            name = f'<b>{_esc(m["name"])}</b> <span class="mono dim">{_esc(m["abbr"])}</span>'
-            basis = f'<span class="{"" if x["inb"] else "dim"}">{_esc(x["name"])} {"✓" if x["inb"] else "· not in basis"}</span>'
+            name = f'<b>{self.t.name_html(m)}</b>'   # on the lines the NMR database shows it on
+            abbr = f'<span class="mono">{_esc(db.show_abbr(m["abbr"]))}</span>'
+            basis = f'<span class="pill {"on" if x["inb"] else ""}">{_esc(x["name"])} {"✓" if x["inb"] else "· not in basis"}</span>'
             dag = ' †' if x['fallback'] else ''
             if self.group:
                 up = r['ratio'] >= 1
@@ -225,14 +238,14 @@ class PathologyView:
                        f'cy="7" r="3.5" fill="{fill}" stroke="{col}" stroke-width="1.5"/></svg>')
                 src = _esc(r['source'])
                 out = _rng(*x['out'][:2]) if x['applied'] else '<span class="dim">unchanged</span>'
-                cells = [name, f'<span class="mono" title="{_esc(r["how"])}">{src}</span>',
+                cells = [name, abbr, f'<span title="{_esc(r["how"])}">{src}</span>',
                          f'{arrow} {r["ratio"]:.3f}', f'{r["lo"]:.3f} – {r["hi"]:.3f}', str(r['n']), svg,
                          _rng(*x['base'][:2]) + dag, f'<b>{out}</b>' if x['applied'] else out, basis]
-                cls = ['', '', 'num', 'num', 'num', '', 'num', 'num', '']
+                cls = ['', 'ctr', 'ctr mono', 'ctr mono', 'ctr mono', 'ctr mono', 'ctr', 'num', 'num', '']
             else:
-                cells = [name, _esc(x['bnote']) + dag, f'{x["base"][0]:.3g}', f'{x["base"][1]:.3g}',
+                cells = [name, abbr, _esc(x['bnote']) + dag, f'{x["base"][0]:.3g}', f'{x["base"][1]:.3g}',
                          f'{x["base"][2]:.3g}', basis]
-                cls = ['', '', 'num', 'num', 'num', '']
+                cls = ['', 'ctr', '', 'num', 'num', 'num', '']
             body.append(f'<tr data-a="{_esc(m["abbr"])}"{sel}>' +
                         ''.join(f'<td class="{c}">{v}</td>' for c, v in zip(cls, cells)) + '</tr>')
         if not body:
