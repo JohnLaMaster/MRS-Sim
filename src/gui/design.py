@@ -160,7 +160,7 @@ class DesignTab:
         self.expanded = {'ampl': False, 'lorentzLB': False, 'freqShift': False}
         self.preview_data = None
         self.sm_labels = True    # underbrace labels in the signal model (as in the paper)
-        self.sm_compact = True   # Eq. 1a-1c nested into one equation (the switch splits them)
+        self.sm_compact = False  # Eq. 1a-1c nested into one equation
 
     # ------------------------------------------------------------------ layout
     def build(self):
@@ -337,9 +337,11 @@ class DesignTab:
                 self._sm_source = ui.label().classes('muted').style('font-size: 11px')
             with ui.row().classes('items-center gap-1'):
                 ui.switch('Compact', value=self.sm_compact, on_change=self.set_sm_compact).props('dense') \
-                    .mark('sm-compact').style('margin-right: 6px')   # spaced like Copy LaTeX and the download icon.tooltip('One equation: 1a-1c nested into each other')
+                    .mark('sm-compact').style('margin-right: 6px') \
+                    .tooltip('One equation: 1a-1c nested into each other')   # margin: spaced like Copy LaTeX and its icon
                 ui.switch('Labels', value=self.sm_labels, on_change=self.set_sm_labels).props('dense') \
-                    .mark('sm-labels').style('margin-right: 3px')   # (the button adds its own padding).tooltip('The labels under the terms, as in the paper')
+                    .mark('sm-labels').style('margin-right: 3px') \
+                    .tooltip('The labels under the terms, as in the paper')   # (the button adds its own padding)
                 ui.button('Copy LaTeX', icon='content_copy', on_click=self.copy_latex).props('flat dense no-caps size=sm') \
                     .mark('sm-copy')
                 ui.button('Download .tex', icon='download', on_click=self.download_latex) \
