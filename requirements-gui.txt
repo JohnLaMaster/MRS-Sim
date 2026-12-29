@@ -5,4 +5,5 @@ plotly>=6
 fitter>=1.8        # Fit distributions tab (findParamDist)
 openpyxl>=3.1      # MRSsynMRS .xlsx
 reportlab>=4       # MRSsynMRS .pdf
+latex2mathml>=3.77  # Design tab: signal model (LaTeX -> MathML, rendered by the browser)
 # tests: pytest, pytest-asyncio

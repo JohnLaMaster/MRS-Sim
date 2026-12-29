@@ -66,3 +66,29 @@ async def test_stop(user: User, tmp_path):
     user.find(marker='run-stop').click()
     await user.should_see('stopped by user', retries=40)
     print('stop ok', sorted(p.name for p in Path(out).iterdir()))
+
+
+async def test_signal_model_follows_artifacts(user: User):
+    s = gui_app.STATE
+    s.load(REPO / 'src' / 'config' / 'cows_withMM_ALL.json')
+    s.cfg['eddy'] = False
+    gui_app.register()
+    await user.open('/?tab=design')
+    await user.should_see('FID-A model (A, tc)')
+    html = lambda: user.find(marker='signal-model').elements.pop().content   # noqa: E731
+    assert 'eddy' not in html()
+    user.find(marker='art-eddy').click()
+    await asyncio.sleep(0.2)   # refreshes are rendered after the handler returns
+    assert 'eddy' in html() and s.cfg['eddy']
+    # labels off: no underbraces / overbraces, also in the LaTeX
+    for el in user.find(marker='sm-labels').elements:
+        el.value = False
+    await asyncio.sleep(0.2)
+    assert 'eddy' not in html()
+    user.find(marker='sm-copy').click()
+    user.find(marker='sm-download').click()
+    for el in user.find(marker='sm-filename').elements:
+        el.value = 'my run'
+    user.find(marker='sm-download-go').click()
+    from src.gui.design import _tex_name
+    assert _tex_name('my run') == 'my_run_signal_model.tex' and _tex_name('x.tex') == 'x_signal_model.tex'

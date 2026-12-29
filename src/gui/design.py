@@ -1,5 +1,6 @@
 """Design tab: basis set, reporting fields, components, parameter sources, artifacts, outputs, preview."""
 import copy
+import re
 import json
 import time
 from pathlib import Path
@@ -10,6 +11,7 @@ from scipy import stats
 
 from .. import engine
 from ..distributions import CUSTOM, default_spec, resolve
+from .. import signal_model as sm
 from . import theme
 from .state import (BASIS_DIR, CONFIG_DIR, REPORT_MAIN, REPORT_MORE, REPO, basis_info, is_mm, labels_for,
                     list_basis_sets)
@@ -36,7 +38,7 @@ ARTIFACTS = [
     ('First-order phase', 'phi1', 'φ1'),
     ('Global shift', 'fshift_g', 'all lines'),
     ('Line-level shifts', 'fshift_i', 'per line'),
-    ('Eddy currents', 'eddy', 'Klose model'),
+    ('Eddy currents', 'eddy', 'FID-A model (A, tc)'),
     ('B0 inhomogeneity', 'b0', 'voxel field map'),
     ('Transients', 'transients', 'coils · averages'),
     ('Apodization', 'apodize', 'time domain'),
@@ -80,6 +82,35 @@ def _default_spec(name, like=None):
     return {name: kw}
 
 
+# The signal model's Eq. 1a is rendered twice, on one line and on two; this shows the one-line version when it
+# fits the panel (checked after every re-render and on resize).
+SMOD_FIT_JS = """<script>
+(() => {
+  const fit = () => document.querySelectorAll('.smod-fit').forEach(box => {
+    const one = box.querySelector('.smod-one'), two = box.querySelector('.smod-two');
+    one.style.display = ''; two.style.display = 'none';
+    const eq = one.querySelector('.smod-eq'), math = one.querySelector('math');
+    if (eq && math && math.getBoundingClientRect().width > eq.clientWidth + 1) {
+      one.style.display = 'none'; two.style.display = '';
+    }
+  });
+  let queued = false;
+  const later = () => { if (!queued) { queued = true; requestAnimationFrame(() => { queued = false; fit(); }); } };
+  new MutationObserver(later).observe(document.body, {childList: true, subtree: true});
+  window.addEventListener('resize', later);
+})();
+</script>"""
+
+
+def _tex_name(name, suffix='_signal_model.tex'):
+    """'my run' -> 'my_run_signal_model.tex' (a typed .tex or the suffix itself is not doubled)."""
+    stem = re.sub(r'[^\w.\-]+', '_', (name or '').strip()) or 'mrssim'
+    for end in (suffix, '.tex'):
+        if stem.endswith(end):
+            stem = stem[: -len(end)]
+    return stem + suffix
+
+
 def _median(spec):
     try:
         name, kw = next(iter(spec.items()))
@@ -102,9 +133,11 @@ class DesignTab:
         self.status = status
         self.expanded = {'ampl': False, 'lorentzLB': False, 'freqShift': False}
         self.preview_data = None
+        self.sm_labels = True    # underbrace labels in the signal model (as in the paper)
 
     # ------------------------------------------------------------------ layout
     def build(self):
+        ui.add_body_html(SMOD_FIT_JS)
         with ui.row().classes('w-full workspace gap-3 no-wrap items-stretch'):
             with ui.column().classes('col-scroll gap-3').style('width: 320px; flex: none'):
                 self.left()
@@ -116,9 +149,11 @@ class DesignTab:
     def refresh(self):
         self.left_body.refresh()
         self.params_table.refresh()
+        self.signal_model.refresh()
         self.artifacts.refresh()
         self.outputs.refresh()
         self.copula_row.refresh()
+        self.signal_model.refresh()
 
     # ------------------------------------------------------------------ left
     def left(self):
@@ -210,6 +245,7 @@ class DesignTab:
                 ui.label('Parameters').classes('label-caps')
                 self.copula_row()
             self.params_table()
+            self.signal_model()
             ui.label('Artifacts & components').classes('label-caps q-mt-sm')
             self.artifacts()
             self.outputs()
@@ -244,12 +280,91 @@ class DesignTab:
         self.s.reload_copula()
         self.copula_row.refresh()
         self.params_table.refresh()
+        self.signal_model.refresh()
 
     def clear_copula(self):
         self.s.cfg['sampling']['copula'] = None
         self.s.reload_copula()
         self.copula_row.refresh()
         self.params_table.refresh()
+        self.signal_model.refresh()
+
+    @ui.refreshable_method
+    def signal_model(self):
+        """Live view of the model these settings simulate (MRS-Sim paper notation, Eq. 1a–1c)."""
+        m = sm.model(self.s.cfg)
+        with ui.row().classes('w-full items-center justify-between q-mt-sm'):
+            with ui.row().classes('items-baseline gap-3'):
+                ui.label('Signal model').classes('label-caps')
+                ui.label(f'from {m["source"]} · notation of LaMaster et al. 2025, Eq. 1') \
+                    .classes('muted').style('font-size: 11px')
+            with ui.row().classes('items-center gap-1'):
+                ui.switch('Labels', value=self.sm_labels, on_change=self.set_sm_labels).props('dense') \
+                    .mark('sm-labels').tooltip('The labels under the terms, as in the paper')
+                ui.button('Copy LaTeX', icon='content_copy', on_click=self.copy_latex).props('flat dense no-caps size=sm') \
+                    .mark('sm-copy')
+                ui.button('Download .tex', icon='download', on_click=self.download_latex) \
+                    .props('flat dense no-caps size=sm').mark('sm-download')
+        def html_rows(eq, one_line):
+            out = []
+            for i, tex in enumerate(sm.latex(eq, self.sm_labels, one_line)):
+                tag = f'({eq.tag})' if i == 0 else ''
+                cont = ' style="padding-left: 3.6em"' if i else ''   # continuation lines start under the sum
+                out.append(f'<div class="smod-row"><div class="smod-eq"{cont}>{sm.mathml(tex)}</div>'
+                           f'<div class="smod-tag mono">{tag}</div></div>')
+            return ''.join(out)
+
+        rows = []
+        for eq in m['equations']:
+            if len(eq.lines) > 1:   # one line if it fits the panel, else the paper's two (chosen in the browser)
+                rows.append(f'<div class="smod-fit"><div class="smod-one">{html_rows(eq, True)}</div>'
+                            f'<div class="smod-two" style="display:none">{html_rows(eq, False)}</div></div>')
+            else:
+                rows.append(html_rows(eq, False))
+        css = ('<style>.smod{border:1px solid var(--border);border-radius:9px;padding:6px 14px;overflow-x:auto}'
+               '.smod-row{display:flex;align-items:center;gap:12px}.smod-eq{flex:1;min-width:0}'
+               '.smod-eq{padding:4px 0}.smod-eq math{font-size:15px;math-style:normal}.smod-tag{color:var(--muted);font-size:11px}'
+               '.smod munder>mo,.smod munder>mrow>mo{color:var(--muted)}</style>')
+        ui.html(css + '<div class="smod">' + ''.join(rows) + '</div>', sanitize=False).classes('w-full') \
+            .mark('signal-model')
+        comps = m['components']
+        with ui.expansion(f'Symbols · N = {len(comps)} components').classes('w-full').props('dense'):
+            items = ''.join(f'<tr><td>{sm.mathml(x, block=False)}</td><td>{d}</td></tr>' for x, d in m['where'])
+            ui.html('<table style="font-size:12px;border-spacing:10px 2px">' + items + '</table>', sanitize=False)
+            ui.label('Components: ' + (', '.join(comps) or 'none selected')).classes('muted').style('font-size: 11px')
+        for n in m['notes']:
+            ui.label(n).classes('muted').style('font-size: 11px')
+
+    def set_sm_labels(self, e):
+        self.sm_labels = bool(e.value)
+        self.signal_model.refresh()
+
+    def latex_text(self) -> str:
+        return sm.latex_document(sm.model(self.s.cfg), self.sm_labels)
+
+    def copy_latex(self):
+        ui.clipboard.write(self.latex_text())
+        ui.notify('LaTeX of the signal model copied', type='positive')
+
+    def download_latex(self):
+        """Ask for a file name; '_signal_model.tex' is appended."""
+        stem = (self.s.cfg.get('report') or {}).get('dataset_id') or Path(self.s.name).stem
+        suffix = '_signal_model.tex'
+        with ui.dialog() as dlg, ui.card().style('min-width: 380px'):
+            ui.label('Download the signal model as LaTeX').classes('font-semibold')
+            name = ui.input('File name', value=stem).props('dense outlined autofocus').classes('w-full') \
+                .mark('sm-filename')
+            ui.label().bind_text_from(name, 'value', lambda v: f'→ {_tex_name(v, suffix)}') \
+                .classes('mono muted').style('font-size: 11px')
+
+            def go():
+                ui.download.content(self.latex_text(), _tex_name(name.value, suffix))
+                dlg.close()
+            name.on('keydown.enter', go)
+            with ui.row().classes('w-full justify-end gap-2'):
+                ui.button('Cancel', on_click=dlg.close).props('flat dense')
+                ui.button('Download', icon='download', on_click=go).props('dense').mark('sm-download-go')
+        dlg.open()
 
     def _enabled(self, key):
         c = self.s.cfg
@@ -444,6 +559,7 @@ class DesignTab:
                 c['zero_fill'] = int(c.get('spectrum_length', 2048)) * 2
         self.artifacts.refresh()
         self.params_table.refresh()
+        self.signal_model.refresh()
 
     @ui.refreshable_method
     def artifacts(self):
@@ -451,7 +567,7 @@ class DesignTab:
         with ui.grid().classes('w-full gap-2').style('grid-template-columns: repeat(auto-fill, minmax(165px, 1fr))'):
             for name, flag, sub in ARTIFACTS:
                 with ui.row().classes('art items-center gap-2 no-wrap' + (' art-on' if self._is_on(flag) else '')) \
-                        .on('click', lambda flag=flag: self.toggle_artifact(flag)):
+                        .on('click', lambda flag=flag: self.toggle_artifact(flag)).mark(f'art-{flag}'):
                     ui.element('span').classes('dot')
                     with ui.column().classes('gap-0'):
                         ui.label(name).style('font-weight: 500')
@@ -472,15 +588,15 @@ class DesignTab:
             def tr():
                 with ui.row().classes('items-center gap-4'):
                     ui.number('Transients (coils or averages)', value=c.get('num_coils', 8), format='%.0f', min=2,
-                              on_change=lambda e: c.__setitem__('num_coils', int(e.value or 2))).props('dense outlined')
+                              on_change=lambda e: (c.__setitem__('num_coils', int(e.value or 2)), self.signal_model.refresh())).props('dense outlined')
                     ui.select(['both', 'coil', 'combined'], value=c.get('snr_combo', 'both'), label='SNR applies to',
                               on_change=lambda e: c.__setitem__('snr_combo', e.value)).props('dense outlined').style('width: 160px')
                     for k, lab in (('coil_sens', 'Sensitivity'), ('coil_fshift', 'Frequency drift'), ('coil_phi0', 'Phase drift')):
-                        ui.switch(lab, value=bool(c.get(k)), on_change=lambda e, k=k: c.__setitem__(k, e.value)).props('dense')
+                        ui.switch(lab, value=bool(c.get(k)), on_change=lambda e, k=k: (c.__setitem__(k, e.value), self.signal_model.refresh())).props('dense')
             panel('Transients', 'num_coils · coil_*', tr)
         if self._is_on('broadening'):
             panel('Line broadening', 'lineshape', lambda: ui.select(['voigt', 'lorentzian', 'gaussian'],
-                  value=c.get('lineshape', 'voigt'), on_change=lambda e: c.__setitem__('lineshape', e.value))
+                  value=c.get('lineshape', 'voigt'), on_change=lambda e: (c.__setitem__('lineshape', e.value), self.signal_model.refresh()))
                   .props('dense outlined').style('width: 180px'))
         for flag, title, keys in (('eddy', 'Eddy currents', ('eddyCurrents_A', 'eddyCurrents_tc')),
                                   ('b0', 'B0 inhomogeneity', ('b0', 'b0_dir'))):
@@ -493,7 +609,7 @@ class DesignTab:
                       lambda sub=sub, params=params: dict_editor(sub, on_change=lambda: params.update(sub)))
         if self._is_on('zero_fill'):
             panel('Zero filling', 'zero_fill', lambda: ui.number('Total points', value=c.get('zero_fill'), format='%.0f',
-                  on_change=lambda e: c.__setitem__('zero_fill', int(e.value or 0))).props('dense outlined'))
+                  on_change=lambda e: (c.__setitem__('zero_fill', int(e.value or 0)), self.signal_model.refresh())).props('dense outlined'))
 
     @ui.refreshable_method
     def outputs(self):
@@ -704,3 +820,4 @@ class DesignTab:
             mets.sort(key=lambda m: order.index(m.lower()) if m.lower() in order else 999)
         self.left_body.refresh()
         self.params_table.refresh()
+        self.signal_model.refresh()
