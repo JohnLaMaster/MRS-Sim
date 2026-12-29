@@ -11,6 +11,7 @@ from nicegui import run, ui
 
 from .. import database as db
 from . import theme
+from .pathology_view import PathologyView
 
 ALL = 'All sources'
 QLABEL = {'shift': ('Chemical Shift (δ)', 'ppm'), 'mult': ('Multiplicities', ''), 'J': ('Scalar Coupling (J)', 'Hz'),
@@ -34,6 +35,8 @@ class DatabaseTab:
         self.pick = {}          # quantity -> variant id or ALL
         self.sel = None         # index into metabolites
         self.use = {}
+        self.view = 'nmr'      # 'nmr': the NMR database; 'path': healthy / pathology values (Gudmundson 2023)
+        self.path = PathologyView(self)
         self._defaults()
 
     # ------------------------------------------------------------------ data
@@ -81,8 +84,20 @@ class DatabaseTab:
         self.right.refresh()
 
     # ------------------------------------------------------------------ left
+    def view_switch(self):
+        ui.toggle({'nmr': 'NMR database', 'path': 'Pathologies'}, value=self.view, on_change=self.set_view) \
+            .props('dense no-caps unelevated toggle-color=primary spread').classes('src-toggle w-full').mark('db-view')
+
+    def set_view(self, e):
+        self.view = e.value
+        self.refresh()
+
     @ui.refreshable_method
     def left(self):
+        self.view_switch()
+        if self.view == 'path':
+            self.path.left()
+            return
         meta = self.d['meta']
         with ui.column().classes('panel w-full gap-2'):
             ui.label('Sheets').classes('label-caps')
@@ -134,6 +149,9 @@ class DatabaseTab:
     # ------------------------------------------------------------------ center
     @ui.refreshable_method
     def center(self):
+        if self.view == 'path':
+            self.path.center()
+            return
         with ui.column().classes('panel w-full gap-3').style('min-height: 100%'):
             if self.sheet != 'metabolites':
                 self.generic()
@@ -315,6 +333,9 @@ class DatabaseTab:
 
     @ui.refreshable_method
     def right(self):
+        if self.view == 'path':
+            self.path.right()
+            return
         m = self.met()
         with ui.column().classes('panel w-full gap-3'):
             if m is None:
