@@ -46,7 +46,7 @@ def coils(tmp_path_factory):
 
 
 def test_files_and_layout(single):
-    for sfx in ('', '_noise_free', '_baseline', '_residual_water'):
+    for sfx in ('', '_noise_free', '_ground_truth', '_baseline', '_residual_water'):
         img, h = _field(f'{single}{sfx}.nii.gz')
         assert img.shape == (N, 1, 1, 2048)                  # spectra along x, FIDs in dim 4
         assert not any(k.startswith('dim_') for k in h)       # dims 5-7 free
@@ -54,7 +54,7 @@ def test_files_and_layout(single):
         assert sd['Simulator'] == 'MRS-Sim' and sd['SpectraDimension'] == 1
         assert sd['Components']['Transients'] == 1 and sd['Components']['Baseline']
         assert 'MM09' in sd['Components']['MacromoleculesLipids'] and 'NAA' in sd['Components']['Metabolites']
-        assert set(sd['Files']) == {'noisy', 'noise_free', 'baseline', 'residual_water'}
+        assert set(sd['Files']) == {'noisy', 'noise_free', 'ground_truth', 'baseline', 'residual_water'}
         assert ('Parameters' in sd) == (sfx == '')            # the values only in the noisy file
 
 
@@ -87,14 +87,29 @@ def test_parameters_match_the_mat_file(single):
     assert np.allclose(snr['NAA_mSNR'], d['SNR']['spectral'][:, i], rtol=1e-6)
 
 
-def test_components_add_up_to_the_clean_signal(single):
-    """Without phase, shifts or transients: noise_free + baseline + residual_water = the noise-free data."""
-    d = loadmat_as_dict(open(f'{single}.mat', 'rb'))
+def _clean(path, mat_key='spectra'):
+    d = loadmat_as_dict(open(f'{path}.mat', 'rb'))
     hdr = d['header']
-    clean = spectra_to_fids(_complex_last(np.asarray(d['spectra'])[:, 1]), d['ppm'], float(hdr['carrier_frequency']),
-                            float(hdr['spectralwidth']), is_fid=True)
+    return spectra_to_fids(_complex_last(np.asarray(d[mat_key])[:, 1]), d['ppm'], float(hdr['carrier_frequency']),
+                           float(hdr['spectralwidth']), is_fid=True)
+
+
+def test_noise_free_and_ground_truth_files(coils):
+    """noise_free is slot 1 of 'spectra' (every effect), ground_truth slot 1 of 'spectral_fit'."""
+    nf = np.asarray(nib.load(f'{coils}_noise_free.nii.gz').dataobj)[:, 0, 0]      # (N, Ns, C)
+    gt = np.asarray(nib.load(f'{coils}_ground_truth.nii.gz').dataobj)[:, 0, 0]
+    assert np.allclose(nf, np.transpose(_clean(coils), (0, 2, 1)), atol=1e-6)
+    assert np.allclose(gt, np.transpose(_clean(coils, 'spectral_fit'), (0, 2, 1)), atol=1e-6)
+    assert not np.allclose(nf, gt, atol=1e-3 * np.abs(nf).max())   # phase, shifts and drifts are on here
+
+
+def test_components_add_up_to_the_clean_signal(single):
+    """Only without phase, shifts, transient drifts, eddy currents and apodization (switched off here):
+    ground_truth + baseline + residual_water = noise_free."""
+    clean = np.asarray(nib.load(f'{single}_noise_free.nii.gz').dataobj)[:, 0, 0]
+    assert np.allclose(clean, _clean(single), atol=1e-6)
     parts = sum(np.asarray(nib.load(f'{single}{s}.nii.gz').dataobj)[:, 0, 0]
-                for s in ('_noise_free', '_baseline', '_residual_water'))
+                for s in ('_ground_truth', '_baseline', '_residual_water'))
     assert np.allclose(parts, clean, atol=1e-4 * np.abs(clean).max())
 
 

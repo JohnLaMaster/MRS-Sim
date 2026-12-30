@@ -2,7 +2,10 @@
 
 Layout of the files written next to the .mat file:
     <stem>.nii.gz                 noisy FIDs
-    <stem>_noise_free.nii.gz      the metabolite and MM signal without noise (ground truth), when present
+    <stem>_noise_free.nii.gz      the same signal without noise (every other effect included), when present
+    <stem>_ground_truth.nii.gz    the ground-truth fit: metabolites + MMs before the global phase, global
+                                  frequency shift, transient drifts, eddy currents, apodization, baseline
+                                  and residual water ('spectral_fit' of the physics model)
     <stem>_baseline.nii.gz        the spectral baselines, when simulated
     <stem>_residual_water.nii.gz  the residual water signals, when simulated
 
@@ -85,14 +88,19 @@ def export(mat_path, cfg: dict = None, out_stem: str = None, validate: bool = Tr
     ppm = np.asarray(d.get('ppm', hdr.get('ppm')), dtype=float).ravel()
     is_fid = bool(cfg.get('fids', False))
 
-    # 'spectra' slot 0 holds the noisy signal; the noise-free ground truth is slot 1 of 'spectral_fit'.
+    # 'spectra': [noisy, noise-free] along axis 1, both with every effect. 'spectral_fit': the same slots of
+    # the ground-truth fit (no global phase / shift, transient drifts, eddy currents, apodization or offsets).
+    # JTL 30.12.26: the noise-free file used to be written from spectral_fit[:, 1].
     # Shapes: (N, 2, [transients,] re/im[/mag], Ns). Baselines and residual water: (N, re/im, Ns), always
     # spectra (they are added in the frequency domain), whatever "fids" says.
     stem = out_stem or mat_path.stem
-    signals = [('', np.asarray(d['spectra'])[:, 0], 'noisy', is_fid)]
+    spectra = np.asarray(d['spectra'])
+    signals = [('', spectra[:, 0], 'noisy', is_fid)]
+    if spectra.ndim >= 4 and spectra.shape[1] > 1:
+        signals.append(('_noise_free', spectra[:, 1], 'noise_free', is_fid))
     fit = d.get('spectral_fit')
-    if isinstance(fit, np.ndarray) and fit.ndim >= 4 and fit.shape[1] > 1:
-        signals.append(('_noise_free', fit[:, 1], 'noise_free', is_fid))
+    if isinstance(fit, np.ndarray) and fit.ndim >= 4:
+        signals.append(('_ground_truth', fit[:, 1] if fit.shape[1] > 1 else fit[:, 0], 'ground_truth', is_fid))
     for key in ('baselines', 'residual_water'):
         a = d.get(key)
         if isinstance(a, np.ndarray) and a.size and a.shape[0] == signals[0][1].shape[0]:

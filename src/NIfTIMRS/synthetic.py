@@ -243,9 +243,12 @@ def summary(cfg: dict, names: list, files: dict, commit: str, report: str, signa
 DESCRIPTION = ('Synthetic MRS data. Spectrum i is voxel i along x (NIfTI dim 1); in every block, row i of '
                'Values belongs to spectrum i and column j to Keys[j], with the unit Units[j] (null: not '
                'available). Keys: <component>_<parameter>, or <parameter> for global values. '
-               'noise_free, baseline and residual_water are components before the global phase, global '
-               'frequency shift, transient effects, eddy currents and apodization; the noisy data have those '
-               'applied to their sum, plus noise. OracleCRLB: absolute Cramer-Rao lower bounds (standard '
+               'noise_free: the noisy data without the noise (every other effect included). ground_truth: '
+               'the ground-truth fit, the metabolite and MM signal (amplitudes, line broadening, B0 '
+               'inhomogeneity, per-component frequency shifts, transient copies and coil sensitivities) before '
+               'the global phase, global frequency shift, transient drifts, eddy currents and apodization. '
+               'baseline and residual_water: as added to the spectrum, before those same later effects. '
+               'OracleCRLB: absolute Cramer-Rao lower bounds (standard '
                'deviations) at the true parameter values. SpectralMSNR / PowerMSNR: per-basis-function SNR, '
                'signal per standard deviation of the noise. Full provenance: the MRSsynMRS report.')
 
