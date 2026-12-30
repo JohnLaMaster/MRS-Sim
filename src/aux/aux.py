@@ -202,7 +202,8 @@ def rFourier_Transform(signal: torch.Tensor) -> torch.Tensor:
 
 
 def HilbertTransform(data: torch.Tensor, 
-                     dim: int=-1) -> torch.Tensor:  # checked 10.10.21
+                     dim: int=-1,
+                     length: int=None) -> torch.Tensor:  # checked 10.10.21
     '''
     Confirmed to match scipy.linalg.hilbert and Matlab's hilbert 
     implementations.
@@ -214,6 +215,16 @@ def HilbertTransform(data: torch.Tensor,
     does not use (i)fftshift.
     
     TODO: check in a notebook to make sure lo de la media works well.
+
+    JTL 30.12.26: data is a real spectrum in the order Fourier_Transform 
+    returns. The output is the complex spectrum of the causal FID with that 
+    real part, as inv_Fourier_Transform reads it. scipy/Matlab's sign gave 
+    the time-reversed FID instead (it sat at the end of the FID array; the 
+    imaginary part was the negative of a real FID's dispersion). 
+    length: number of points to return. A real spectrum of N points only 
+    describes a FID of N/2 points, so callers simulate it on a grid 2x finer 
+    over the same range and keep the first `length` FID points; the result 
+    is on the original grid and the FID can use the whole acquisition.
     '''
     assert(data.ndim>=3)
     def Fourier(data): return fft(data, dim=-1)
@@ -231,9 +242,18 @@ def HilbertTransform(data: torch.Tensor,
         h[..., 1:(N + 1) // 2] = 2
 
     a = Xf.mul(h)
-    out = invFourier(a) + mn
+    # JTL 30.12.26: conjugated so the FID is causal in this code's convention 
+    # (see the docstring); checked against Fourier_Transform of a causal FID.
+    # out = invFourier(a) + mn
+    out = torch.conj(invFourier(a)) + mn
 
-    return torch.cat([out.real, out.imag], dim=-2)
+    # return torch.cat([out.real, out.imag], dim=-2)
+    out = torch.cat([out.real, out.imag], dim=-2)
+    if length is not None and int(length) < N:
+        # Keep the first `length` FID points: the spectrum returns to the 
+        # original grid (every other point of a 2x finer one) unchanged.
+        out = Fourier_Transform(inv_Fourier_Transform(out)[..., :int(length)])
+    return out
 
 
 def inv_Fourier_Transform(signal: torch.Tensor, 

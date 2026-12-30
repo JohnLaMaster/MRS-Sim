@@ -18,6 +18,10 @@ from .aux.interpolate import CubicHermiteMAkima as CubicHermiteInterp
 from types import SimpleNamespace
 from typing import List, Tuple
 
+# JTL 30.12.26: baselines and residual water are simulated on a grid this many 
+# times finer than the spectra (see HilbertTransform and PhysicsModel.ppm_fine)
+OFFSET_OVERSAMPLE = 2
+
 
 __all__ = ['PhysicsModel']
 
@@ -105,6 +109,17 @@ class PhysicsModel(nn.Module):
     # @property
     # def ppm_cropped(self) -> torch.Tensor:
     #     return self.ppm_cropped
+
+    @property
+    def ppm_fine(self) -> torch.Tensor:
+        # JTL 30.12.26: the ppm axis with OFFSET_OVERSAMPLE x the points over the 
+        # same range: every OFFSET_OVERSAMPLE-th point is a point of self.ppm. 
+        # Baselines and residual water are simulated on it so their FIDs can 
+        # fill the whole acquisition (see HilbertTransform).
+        ppm, f = self._ppm, OFFSET_OVERSAMPLE
+        step = (ppm[..., 1:2] - ppm[..., 0:1]) / f
+        return ppm[..., 0:1] + torch.arange(f * ppm.shape[-1], dtype=ppm.dtype, 
+                                            device=ppm.device) * step
 
     @property
     def spins(self):
@@ -630,10 +645,18 @@ class PhysicsModel(nn.Module):
         # Hilbert transform makes the imaginary component. Then resample 
         # acquired range to cropped range.
         # ppm_range =  [torch.as_tensor(val) for val in cfg.ppm_range]
+        # JTL 30.12.26: simulated on the 2x finer grid, back to self.ppm after 
+        # the Hilbert transform (see HilbertTransform).
+        # raw_baseline = HilbertTransform(
+        #                 sim2acquired(baselines * config['scale'], 
+        #                                   [cfg.ppm_range[0], cfg.ppm_range[1]],
+        #                                   self.ppm)
+        #                )
         raw_baseline = HilbertTransform(
                         sim2acquired(baselines * config['scale'], 
                                           [cfg.ppm_range[0], cfg.ppm_range[1]],
-                                          self.ppm)
+                                          self.ppm_fine),
+                        length=self.ppm.shape[-1]
                        )
         
         ch_interp = CubicHermiteInterp(xaxis=self.ppm, signal=raw_baseline)
@@ -1410,10 +1433,18 @@ class PhysicsModel(nn.Module):
         # Convert simulated residual water from local to clinical range before 
         # Hilbert transform makes the imaginary component. Then resample 
         # acquired range to cropped range.
+        # JTL 30.12.26: simulated on the 2x finer grid, back to self.ppm after 
+        # the Hilbert transform (see HilbertTransform).
+        # raw_res_water = HilbertTransform(
+        #                     sim2acquired(res_water * config['scale'], 
+        #                                  [start_prime, 
+        #                                  end_prime], self.ppm)
+        #                 )
         raw_res_water = HilbertTransform(
                             sim2acquired(res_water * config['scale'], 
                                          [start_prime, 
-                                         end_prime], self.ppm)
+                                         end_prime], self.ppm_fine),
+                            length=self.ppm.shape[-1]
                         )
         # ch_interp = CubicHermiteInterp(xaxis=self.ppm, signal=raw_res_water)
         # res_water = ch_interp.interp(xs=self.ppm_cropped)
