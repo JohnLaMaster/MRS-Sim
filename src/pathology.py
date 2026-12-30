@@ -45,6 +45,7 @@ FILES = {  # repository path -> snapshot file
     'LICENSE': 'LICENSE',
 }
 RAW = ['References_Concentrations.csv', 'Values_Concentrations.csv']   # only used to build comparisons.csv
+RAW_T2 = ['References_T2.csv', 'Values_T2.csv']   # only used to fit the T2-B0 model (src/t2_model.py)
 
 # Display names of the paper's group labels
 GROUP_NAMES = {
@@ -162,6 +163,12 @@ def build(source: dict, commit: str, log=print) -> dict:
     meta = {'repository': f'https://github.com/{GITHUB}', 'commit': commit, 'doi': DOI,
             'synced': time.strftime('%Y-%m-%d %H:%M'), 'comparisons': int(len(comp)),
             'published_rows': int(len(pd.read_csv(DIR / 'clinical_published.csv'))), 'max_abs_difference': err}
+    if all(p in source for p in RAW_T2):   # JTL 30.12.26: T2 as a function of B0, refitted at this commit
+        from . import t2_model
+        model = t2_model.fit_bytes(source[RAW_T2[0]], source[RAW_T2[1]], commit)
+        (DIR / 't2_model.json').write_text(json.dumps(model, indent=1))
+        meta['t2_model_points'] = model['n']
+        log(f'T2-B0 model refitted on {model["n"]} values')
     (DIR / 'meta.json').write_text(json.dumps(meta, indent=1))
     load.cache = None
     log(f'{len(comp)} comparisons; published ratios reproduced to {err:.1e}')
@@ -172,7 +179,7 @@ def sync(log=print) -> dict:
     """Download the repository's current files and rebuild the snapshot."""
     commit = json.loads(_get(f'https://api.github.com/repos/{GITHUB}/commits/{BRANCH}'))['sha']
     src = {}
-    for path in list(FILES) + RAW:
+    for path in list(FILES) + RAW + RAW_T2:
         src[path] = _get(f'https://raw.githubusercontent.com/{GITHUB}/{commit}/{path}')
         log(f'downloaded {path}')
     return build(src, commit, log)
@@ -286,7 +293,7 @@ def main():
         import subprocess
         root = Path(a.from_dir)
         commit = subprocess.run(['git', '-C', str(root), 'rev-parse', 'HEAD'], capture_output=True, text=True).stdout.strip()
-        build({p: (root / p).read_bytes() for p in list(FILES) + RAW}, commit)
+        build({p: (root / p).read_bytes() for p in list(FILES) + RAW + RAW_T2 if (root / p).exists()}, commit)
     elif a.sync:
         sync()
     m = load()['meta']

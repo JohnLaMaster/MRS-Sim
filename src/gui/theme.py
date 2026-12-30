@@ -45,6 +45,9 @@ body {{ background: var(--bg); color: var(--text); font-family: Inter, system-ui
 .chip-mm.chip-on {{ background: color-mix(in srgb, var(--violet) 18%, transparent); color: var(--violet); border-color: color-mix(in srgb, var(--violet) 40%, transparent); }}
 .art {{ border: 1px solid var(--border); border-radius: 8px; padding: 6px 12px; cursor: pointer; min-height: 40px; }}
 .art-disabled {{ opacity: .4; cursor: default; }}
+.b0-groups .q-item[aria-disabled="true"] {{ opacity: 1 !important; cursor: default !important; font-size: 11px;
+    font-weight: 600; color: var(--muted); min-height: 26px; }}   /* field-strength header (T2 dropdown) */
+.b0-groups .q-item:not([aria-disabled="true"]) {{ padding-left: 26px; }}
 .art-on {{ background: var(--raised); border-color: color-mix(in srgb, var(--accent) 45%, transparent); }}
 .dot {{ width: 8px; height: 8px; border-radius: 4px; flex: none; background: var(--border); }}
 .art-on .dot {{ background: var(--accent); }}

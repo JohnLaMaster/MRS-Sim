@@ -344,15 +344,30 @@ def _clean(v):
 
 def parse_citations() -> list:
     out = []
-    for r in _rows('citations'):
+    rows = _rows('citations')
+    # JTL 30.12.26: an optional column headed "B0" (e.g. "B0 [T]") gives the field strength of a source's values
+    b0_col = next((j for r in rows[:3] for j, x in enumerate(r) if re.match(r'^\s*B0\b', x or '')), None)
+    for r in rows:
         if len(r) < 3 or not re.match(r'^\d+(\+\d+)?$', (r[1] or '').strip()):
             continue
         n = r[1].strip()
         parent = next((o for o in out if o['n'] == n.split('+')[0]), None)   # 12+2 inherits 12's nucleus
+        b0 = re.search(r'\d+(\.\d+)?', r[b0_col]) if b0_col is not None and b0_col < len(r) else None
         out.append({'n': n, 'slug': n.replace('+', 'p'),
                     'nucleus': r[0].strip() or (parent['nucleus'] if parent else None),
-                    'text': r[2].strip(), 'doi': find_doi(r[2])})
+                    'text': r[2].strip(), 'doi': find_doi(r[2]),
+                    'b0': float(b0.group()) if b0 else (parent or {}).get('b0')})
     return out
+
+
+def variant_b0(v: dict):
+    """The field strength (T) of a variant's values from the Citations sheet's B0 column, or None."""
+    src = (v or {}).get('source') or ''
+    if not src or src.startswith('rec'):
+        return None
+    cites = {c['n']: c for c in load()['citations']}
+    vals = {cites[n]['b0'] for n in source_refs(src) if n in cites and cites[n].get('b0')}
+    return vals.pop() if len(vals) == 1 else None
 
 
 def _source_of(header: str):

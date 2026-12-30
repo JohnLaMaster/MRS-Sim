@@ -17,6 +17,15 @@ ALL = 'All sources'
 QLABEL = {'shift': ('Chemical Shift (δ)', 'ppm'), 'mult': ('Multiplicities', ''), 'J': ('Scalar Coupling (J)', 'Hz'),
           'T2': ('T2', 'ms'), 'conc': ('Concentrations', 'mM')}
 NUMERIC = {'shift', 'J', 'T2', 'conc'}
+# T2 depends on B0: the T2 dropdowns group their sources under a field-strength header. A source's field
+# strength comes from the Citations sheet's "B0" column; T2_B0 overrides it; without either it is 3 T (every
+# T2 source in the database so far). The "Recommended" ranges are derived from the 3 T sources.
+T2_B0 = {}                    # source id -> tesla, e.g. {'12': 7.0}
+T2_B0_DEFAULT = 3.0
+B0_HEADER = '__b0__'          # value prefix of the (unselectable) header options
+B0_ALL = '@'                  # 'All sources@7' : every source of one field strength
+B0_MISMATCH_T = 0.5           # warn when a T2 is from a field this far from the simulation's
+MODEL_ID = 't2model'          # a T2 moved to the simulation's B0 with the T2-B0 slope of Gudmundson 2023 (src/t2_model.py)
 TABLE_LABEL = {'shift': 'δ', 'mult': 'Mult.', 'J': 'J', 'conc': 'Conc.'}   # the dropdown above says "Chemical Shift (δ)"; the table column only "δ (ppm)"
 
 
@@ -35,6 +44,7 @@ class DatabaseTab:
         self.pick = {}          # quantity -> variant id or ALL
         self.sel = None         # index into metabolites
         self.use = {}
+        self.mismatch = []      # T2 labels sent from another field strength than the simulation's
         self.view = 'nmr'      # 'nmr': the NMR database; 'path': healthy / pathology values (Gudmundson 2023)
         self.path = PathologyView(self)
         self._defaults()
@@ -48,6 +58,11 @@ class DatabaseTab:
         v = self.d['variants']
         for q in QLABEL:
             ids = [x['id'] for x in v.get(q, [])]
+            if q == 'T2':   # all sources of the field strength nearest the simulation's B0
+                alls = [k for k in self.t2_options() if str(k).startswith(ALL)]
+                if self.pick.get(q) not in ids or not alls:
+                    self.pick[q] = self.t2_all(self.nearest_b0())
+                continue
             if self.pick.get(q) not in ids + [ALL]:
                 self.pick[q] = ALL if q in ('T2', 'conc') or not ids else ids[0]
         if self.sel is None:
@@ -57,7 +72,111 @@ class DatabaseTab:
 
     def shown(self, q):
         vs = self.d['variants'].get(q, [])
-        return vs if self.pick[q] == ALL else [x for x in vs if x['id'] == self.pick[q]]
+        pick = self.pick[q]
+        if q == 'T2' and str(pick).startswith(ALL + B0_ALL):
+            return [x for x in vs if self.t2_b0(x) == float(pick[len(ALL + B0_ALL):])]
+        return vs if pick == ALL else [x for x in vs if x['id'] == pick]
+
+    # ------------------------------------------------------------------ field strength (T2)
+    def sim_b0(self) -> float:
+        try:
+            return float(self.s.cfg.get('B0') or 0)
+        except (TypeError, ValueError):
+            return 0.0
+
+    def t2_b0(self, v) -> float:
+        """Field strength (T) of a T2 variant: the model is evaluated at the simulation's B0."""
+        if v.get('id') == MODEL_ID:
+            return self.sim_b0()
+        return T2_B0.get(v.get('source')) or db.variant_b0(v) or T2_B0_DEFAULT
+
+    def t2_groups(self, vs) -> dict:
+        """{tesla: [variants]}, lowest field first."""
+        out = {}
+        for x in vs:
+            out.setdefault(self.t2_b0(x), []).append(x)
+        return dict(sorted(out.items()))
+
+    def nearest_b0(self) -> float:
+        fields = list(self.t2_groups(self.d['variants'].get('T2', [])))
+        b0 = self.sim_b0()
+        return min(fields, key=lambda f: abs(f - b0)) if fields and b0 else (fields[0] if fields else T2_B0_DEFAULT)
+
+    def t2_all(self, b0: float) -> str:
+        """The "All sources" value of one field strength (plain ALL while there is only one)."""
+        return ALL if len(self.t2_groups(self.d['variants'].get('T2', []))) <= 1 else f'{ALL}{B0_ALL}{b0:g}'
+
+    @staticmethod
+    def b0_label(b0: float, model=False) -> str:
+        return f'{b0:.2f} T · model' if model else f'{b0:g} T'
+
+    def model_variant(self):
+        return {'id': MODEL_ID, 'source': '6', 'region': None, 'label': 'Gudmundson 2023 model', 'cols': {}}
+
+    def t2_model(self):
+        from ..pathology import DIR
+        from .. import t2_model
+        return t2_model.load(DIR / 't2_model.json')
+
+    def model_anchor(self, m, k):
+        """The measured T2 source the model moves to the simulation's B0: of the field strength nearest it,
+        "Recommended" if there is one, else the first source with a value. None without any."""
+        opts = [v for v in self.d['variants'].get('T2', []) if db.value_range(m['moieties'][k]['row'], v)]
+        if not opts:
+            return None
+        b0 = self.sim_b0()
+        near = min({self.t2_b0(v) for v in opts}, key=lambda f: abs(f - b0))
+        opts = [v for v in opts if self.t2_b0(v) == near]
+        return next((v for v in opts if v['source'] == 'rec'), opts[0])
+
+    def model_range(self, m, k):
+        """(low, high, value) at the simulation's B0 for moiety k of metabolite m, or None.
+        Anchored: a measured source's range shifted by slope x (B0 - its field strength). Without a measured
+        source, the model's own prediction (only for metabolites the model has enough data for) +- its
+        residual SD."""
+        from .. import t2_model
+        model, b0 = self.t2_model(), self.sim_b0()
+        if not model or not b0:
+            return None
+        a = self.model_anchor(m, k)
+        if a:
+            lo, hi, val = db.value_range(m['moieties'][k]['row'], a)
+            dt = t2_model.slope_ms_per_T(model) * (b0 - self.t2_b0(a))
+            return max(lo + dt, 1.0), max(hi + dt, 1.0), max(val + dt, 1.0)
+        name = t2_model.model_name(m.get('abbr') or '', m['moieties'][k].get('group') or '')
+        rep = self.s.cfg.get('report') or {}
+        r = t2_model.predict(model, name, b0, rep.get('localization') or rep.get('sequence_name') or '') if name else None
+        if not r:
+            return None
+        t2, sd, _n = r
+        return max(t2 - sd, 1.0), t2 + sd, t2
+
+    def vrange(self, q, m, k, v):
+        if v and v.get('id') == MODEL_ID:
+            return self.model_range(m, k) if q == 'T2' else None
+        return db.value_range(m['moieties'][k]['row'], v) if v else None
+
+    def variants(self, q):
+        """The sources of a quantity for the Use-in-simulation cards (T2: plus the model)."""
+        vs = list(self.d['variants'].get(q, []))
+        if q == 'T2' and self.t2_model():
+            vs.append(self.model_variant())
+        return vs
+
+    def vname(self, v, q, m=None, k=None, short=False):
+        """Display name of a source; the model names its anchor: 'Recommended → 2.90 T'."""
+        if v.get('id') != MODEL_ID:
+            return db.variant_name(v, q)
+        a = self.model_anchor(m, k) if m is not None else None
+        if a:
+            return f'{db.variant_name(a, q)} → {self.sim_b0():.2f} T'
+        return v['label'] if short else f'{v["label"]} · {self.sim_b0():.2f} T'
+
+    def model_refs(self, m, k) -> list:
+        """Citations of a model value: its anchor's, then Gudmundson 2023 (the slope)."""
+        a = self.model_anchor(m, k)
+        refs = db.cite_refs(a['source'], 'T2') if a else []
+        return refs + [n for n in db.cite_refs('6', 'T2') if n not in refs]
 
     def components(self):
         return self.s.basis().get('components', [])
@@ -159,11 +278,16 @@ class DatabaseTab:
                 return
             with ui.row().classes('w-full items-end gap-3'):
                 for q, (lab, unit) in QLABEL.items():
-                    opts = {ALL: ALL, **{x['id']: db.variant_name(x, q) for x in self.d['variants'].get(q, [])}}
+                    if q == 'T2':
+                        opts = self.t2_options()
+                    else:
+                        opts = {ALL: ALL, **{x['id']: db.variant_name(x, q) for x in self.d['variants'].get(q, [])}}
                     with ui.column().classes('gap-0'):
                         ui.label(f'{lab} ({unit})' if unit else lab).classes('muted').style('font-size: 11px')
-                        ui.select(opts, value=self.pick[q], on_change=lambda e, q=q: self.set_pick(q, e.value)) \
+                        sel = ui.select(opts, value=self.pick[q], on_change=lambda e, q=q: self.set_pick(q, e.value)) \
                             .props('dense outlined options-dense').style('width: 200px')
+                        if q == 'T2':
+                            self.grouped_select(sel, opts)
                 ui.space()
                 ui.input(placeholder='Search', value=self.query, on_change=self.set_query) \
                     .props('dense outlined clearable debounce=250').style('width: 170px')
@@ -176,7 +300,25 @@ class DatabaseTab:
                      'literature columns of the same quantity (hover the header). Click a metabolite to use its '
                      'values.').classes('muted').style('font-size: 11px')
 
+    def t2_options(self) -> dict:
+        """{value: label} for the T2 dropdown: a header per field strength, its sources below it."""
+        groups = self.t2_groups(self.d['variants'].get('T2', []))
+        opts = {}
+        for b0, vs in groups.items():
+            opts[f'{B0_HEADER}{b0:g}'] = self.b0_label(b0)
+            opts[self.t2_all(b0)] = ALL
+            opts.update({x['id']: db.variant_name(x, 'T2') for x in vs})
+        return opts
+
+    def grouped_select(self, sel, opts):
+        """Field-strength headers of a T2 dropdown: not selectable; the sources below them are indented."""
+        heads = ','.join(f"'{v}'" for k, v in opts.items() if str(k).startswith(B0_HEADER))
+        sel.props(f':option-disable="o => [{heads}].includes(o.label)" popup-content-class="b0-groups"')
+        return sel
+
     def set_pick(self, q, v):
+        if str(v).startswith(B0_HEADER):
+            return
         self.pick[q] = v
         if q in ('T2', 'conc'):
             self._reset_use()
@@ -302,11 +444,11 @@ class DatabaseTab:
         mets = self.d['metabolites']
         return mets[self.sel] if self.sel is not None and self.sel < len(mets) else None
 
-    def _options(self, q, row):
-        return [v for v in self.d['variants'].get(q, []) if db.value_range(row, v)]
+    def _options(self, q, m, k):
+        return [v for v in self.variants(q) if self.vrange(q, m, k, v)]
 
     def _t2_rows(self, m):
-        return [k for k, mo in enumerate(m['moieties']) if self._options('T2', mo['row'])]
+        return [k for k in range(len(m['moieties'])) if self._options('T2', m, k)]
 
     def _reset_use(self):
         m = self.met()
@@ -316,8 +458,12 @@ class DatabaseTab:
         for q, mode in (('conc', 'uniform'), ('T2', 'fixed')):
             rows = self._t2_rows(m) if q == 'T2' else [0]
             moiety = rows[0] if rows else 0
-            opts = self._options(q, m['moieties'][moiety]['row'])
+            opts = self._options(q, m, moiety)
             want = self.pick.get(q)
+            if q == 'T2':   # sources measured near the simulation's B0 first, then the model
+                near = [o for o in opts if o['id'] != MODEL_ID and abs(self.t2_b0(o) - self.sim_b0()) <= B0_MISMATCH_T]
+                model = [o for o in opts if o['id'] == MODEL_ID]
+                opts = near + model + [o for o in opts if o not in near + model] if self.sim_b0() else opts
             v = next((o for o in opts if o['id'] == want), None) or \
                 next((o for o in opts if o['source'] == 'rec'), None) or (opts[0] if opts else None)
             self.use[q] = {'on': v is not None, 'mode': mode, 'moiety': moiety, 'variant': v['id'] if v else None}
@@ -325,8 +471,8 @@ class DatabaseTab:
 
     def _fill(self, q):
         u, m = self.use[q], self.met()
-        v = next((x for x in self.d['variants'][q] if x['id'] == u['variant']), None)
-        r = db.value_range(m['moieties'][u['moiety']]['row'], v) if v else None
+        v = next((x for x in self.variants(q) if x['id'] == u['variant']), None)
+        r = self.vrange(q, m, u['moiety'], v)
         u['lo'], u['hi'], u['value'] = r if r else (None, None, None)
 
     def t2_role(self):
@@ -392,9 +538,19 @@ class DatabaseTab:
                     ui.select({k: m['moieties'][k]['group'] or f'row {k + 1}' for k in rows}, value=u['moiety'],
                               on_change=lambda e: self._set(q, 'moiety', e.value)) \
                         .props('dense outlined options-dense').style('width: 96px').tooltip('Group')
-                opts = {o['id']: db.variant_name(o, q) for o in self._options(q, m['moieties'][u['moiety']]['row'])}
-                ui.select(opts, value=u['variant'], on_change=lambda e: self._set(q, 'variant', e.value)) \
+                srcs = self._options(q, m, u['moiety'])
+                if q == 'T2':   # grouped by field strength, like the dropdown above the table
+                    opts = {}
+                    for b0, vs in self.t2_groups(srcs).items():
+                        model = any(o['id'] == MODEL_ID for o in vs)
+                        opts[f'{B0_HEADER}{b0:g}'] = self.b0_label(b0, model and len(vs) == 1)
+                        opts.update({o['id']: self.vname(o, q, m, u['moiety'], short=True) for o in vs})
+                else:
+                    opts = {o['id']: self.vname(o, q) for o in srcs}
+                sel = ui.select(opts, value=u['variant'], on_change=lambda e: self._set(q, 'variant', e.value)) \
                     .props('dense outlined options-dense').style('flex: 1').tooltip('Source')
+                if q == 'T2':
+                    self.grouped_select(sel, opts)
             with ui.row().classes('w-full items-center gap-2 no-wrap'):
                 if u['mode'] == 'uniform':
                     for k, lab in (('lo', 'low'), ('hi', 'high')):
@@ -406,6 +562,22 @@ class DatabaseTab:
                               on_change=lambda e: self._set(q, 'value', e.value, refresh=False)) \
                         .props('dense outlined').style('flex: 1')
             if q == 'T2':
+                warn = self.b0_warning(u)
+                if warn:
+                    ui.label(warn).style('font-size: 11px; color: var(--amber)').mark('t2-b0-warning')
+                if u['variant'] == MODEL_ID:
+                    from .. import t2_model
+                    mdl, a = self.t2_model(), self.model_anchor(m, u['moiety'])
+                    slope = t2_model.slope_ms_per_T(mdl)
+                    if a:
+                        dt = slope * (self.sim_b0() - self.t2_b0(a))
+                        txt = (f'{db.variant_name(a, q)} ({self.t2_b0(a):g} T) moved to {self.sim_b0():.2f} T: '
+                               f'{dt:+.1f} ms, with the T2–B0 slope of Gudmundson 2023 ({slope:.1f} ms/T; linear '
+                               f'meta-regression refitted on {mdl["n"]} values).')
+                    else:
+                        txt = (f'No measured value: the T2–B0 meta-regression of Gudmundson 2023 (refitted on '
+                               f'{mdl["n"]} values), ± its residual SD ({mdl["residual_sd_ms"]:.0f} ms).')
+                    ui.label(txt).classes('muted').style('font-size: 11px')
                 self.d_label = ui.label(self._d_text()).classes('mono').style('font-size: 11px; color: var(--accent)')
                 ui.label(f'Used as d in exp(−d t): d = 1/{self.t2_role()} − {db.BASIS_PREBROADENING:g} s⁻¹ (the basis '
                          f'pre-broadening). {"T2, because the B0 simulator is on." if self.t2_role() == "T2" else "T2*, because no B0 simulator is included."}') \
@@ -420,12 +592,23 @@ class DatabaseTab:
         except (TypeError, ZeroDivisionError):
             return 'd = —'
 
+    def b0_warning(self, u) -> str:
+        """A note when the selected T2 was measured at a field strength other than the simulation's."""
+        v = next((x for x in self.variants('T2') if x['id'] == u.get('variant')), None)
+        b0 = self.sim_b0()
+        if not v or v['id'] == MODEL_ID or not b0 or abs(self.t2_b0(v) - b0) <= B0_MISMATCH_T:
+            return ''
+        return (f'Measured at {self.t2_b0(v):g} T; the simulation is at {b0:.2f} T. T2 shortens as B0 rises, '
+                'so consider a source near the simulation\'s field or the model.')
+
     def _set(self, q, key, value, refresh=True):
+        if str(value).startswith(B0_HEADER):
+            return
         u = self.use[q]
         u[key] = value
         if key in ('variant', 'moiety'):
             if key == 'moiety':
-                opts = self._options(q, self.met()['moieties'][value]['row'])
+                opts = self._options(q, self.met(), value)
                 if u['variant'] not in [o['id'] for o in opts]:
                     u['variant'] = opts[0]['id'] if opts else None
             self._fill(q)
@@ -593,8 +776,9 @@ class DatabaseTab:
         for q, u in use.items():
             if not u.get('on') or not u.get('variant'):
                 continue
-            v = next(x for x in self.d['variants'][q] if x['id'] == u['variant'])
-            refs = db.cite_refs(v['source'], q)
+            v = next(x for x in self.variants(q) if x['id'] == u['variant'])
+            k = u.get('moiety', 0)
+            refs = self.model_refs(m, k) if v['id'] == MODEL_ID else db.cite_refs(v['source'], q)
             if q == 'conc':
                 label = f'{name}_ampl'
                 if u['mode'] == 'fixed':
@@ -615,8 +799,11 @@ class DatabaseTab:
                     ov[label] = {'uniform': {'loc': round(dlo, 6), 'scale': round(max(dhi - dlo, 1e-9), 6)}}
                     note = f'{role} {u["lo"]:.4g} – {u["hi"]:.4g} ms'
                 what = 'T2'
+            if q == 'T2' and self.b0_warning(u):
+                self.mismatch.append(label)
             prov[label] = {'from': 'database', 'metabolite': m['name'], 'quantity': q, 'what': what,
-                           'variant': db.variant_name(v, q), 'cites': db.refs_name(refs), 'refs': refs, 'note': note,
+                           'variant': self.vname(v, q, m, k), 'cites': db.refs_name(refs), 'refs': refs, 'note': note,
+                           'b0_T': self.t2_b0(v) if q == 'T2' else None,
                            'group': m['moieties'][u.get('moiety', 0)]['group'] if q == 'T2' else None}
             done.append(label)
         return done
@@ -639,6 +826,7 @@ class DatabaseTab:
 
     def send(self, mets, use=None):
         written = []
+        self.mismatch = []
         for m in mets:
             written += self._apply(m, use or self.use)
         if not written:
@@ -648,10 +836,14 @@ class DatabaseTab:
         if self.on_send:
             self.on_send()
         ui.notify(f'Sent to Design: {", ".join(written[:6])}{" …" if len(written) > 6 else ""}', type='positive')
+        if self.mismatch:
+            ui.notify(f'T2 from another field strength than the simulation\'s ({self.sim_b0():.2f} T): '
+                      f'{", ".join(self.mismatch[:6])}{" …" if len(self.mismatch) > 6 else ""}', type='warning')
 
     def send_all(self):
         """The current card settings (sources, modes) for every basis component in the database."""
         sent = []
+        self.mismatch = []
         for m in self.d['metabolites']:
             if not self.basis_name(m)[1]:
                 continue
@@ -662,14 +854,14 @@ class DatabaseTab:
                 rows = self._t2_rows(m) if q == 'T2' else [0]
                 if not rows:
                     continue
-                opts = self._options(q, m['moieties'][rows[0]]['row'])
-                cur = next((x for x in self.d['variants'][q] if x['id'] == u['variant']), None)
+                opts = self._options(q, m, rows[0])
+                cur = next((x for x in self.variants(q) if x['id'] == u['variant']), None)
                 v = next((o for o in opts if o['id'] == u['variant']), None) or \
                     next((o for o in opts if cur and o['source'] == cur['source']), None) or \
                     next((o for o in opts if o['source'] == 'rec'), None) or (opts[0] if opts else None)
                 if not v:
                     continue
-                lo, hi, typ = db.value_range(m['moieties'][rows[0]]['row'], v)
+                lo, hi, typ = self.vrange(q, m, rows[0], v)
                 use[q] = {'on': True, 'mode': u['mode'], 'variant': v['id'], 'moiety': rows[0],
                           'lo': lo, 'hi': hi, 'value': typ}
             if use:
@@ -682,3 +874,6 @@ class DatabaseTab:
         if self.on_send:
             self.on_send()
         ui.notify(f'Sent database values for {len(sent)} components to Design', type='positive')
+        if self.mismatch:
+            ui.notify(f'{len(self.mismatch)} T2 values are from another field strength than the simulation\'s '
+                      f'({self.sim_b0():.2f} T).', type='warning')

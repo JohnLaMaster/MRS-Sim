@@ -89,3 +89,57 @@ async def test_pathology_options(user: User):
     u = s.cfg['sampling']['parameters']['NAA_ampl']['uniform']
     assert u['loc'] == pytest.approx(lo) and u['scale'] == pytest.approx(hi - lo)
     assert s.cfg['sampling']['provenance']['NAA_ampl']['refs'] == ['6']
+
+
+def _tab():
+    from src.gui.database_tab import DatabaseTab
+    s = gui_app.STATE
+    s.load(REPO / 'src' / 'config' / 'cows_withMM_ALL.json')
+    return DatabaseTab(s, None), s
+
+
+def test_t2_field_strength_groups(monkeypatch):
+    from src.gui import database_tab as dt
+    t, s = _tab()
+    opts = t.t2_options()
+    assert list(opts.values())[:2] == ['3 T', dt.ALL] and t.pick['T2'] == dt.ALL      # one field strength
+    monkeypatch.setitem(dt.T2_B0, '11', 7.0)                                           # Wyss 2018 at 7 T
+    opts = t.t2_options()
+    heads = [v for k, v in opts.items() if k.startswith(dt.B0_HEADER)]
+    assert heads == ['3 T', '7 T']
+    assert t.nearest_b0() == 3.0 and t.t2_all(3.0) == f'{dt.ALL}@3'
+    s.cfg['B0'] = 6.98
+    t._defaults()
+    assert t.pick['T2'] == f'{dt.ALL}@7' and {v['source'] for v in t.shown('T2')} == {'11'}
+    # a 7 T source for a 6.98 T simulation: no warning; for a 2.9 T simulation: a warning
+    u = {'variant': '11/OCC'}
+    assert t.b0_warning(u) == ''
+    s.cfg['B0'] = 2.895
+    assert 'Measured at 7 T' in t.b0_warning(u)
+
+
+@pytest.mark.skipif(not (REPO / 'Database' / 'gudmundson2023' / 't2_model.json').exists(), reason='no T2 model')
+def test_t2_model_source():
+    from src.gui import database_tab as dt
+    t, s = _tab()
+    m = next(x for x in t.d['metabolites'] if x['abbr'] == 'NAA')
+    k = next(i for i, mo in enumerate(m['moieties']) if mo['group'] == '²CH₃')
+    assert any(o['id'] == dt.MODEL_ID for o in t._options('T2', m, k))
+    from src import t2_model
+    lo, hi, val = t.model_range(m, k)
+    a = t.model_anchor(m, k)                                  # the 3 T "Recommended" range, moved to 2.9 T
+    assert a['source'] == 'rec'
+    alo, ahi, aval = db.value_range(m['moieties'][k]['row'], a)
+    dt_ms = t2_model.slope_ms_per_T(t.t2_model()) * (t.sim_b0() - t.t2_b0(a))
+    assert dt_ms > 0 and abs(val - (aval + dt_ms)) < 1e-6 and abs(lo - (alo + dt_ms)) < 1e-6
+    assert t.vname(t.model_variant(), 'T2', m, k).startswith('Recommended')
+    s.cfg['B0'] = 7.0
+    assert t.model_range(m, k)[2] < val                       # shorter at 7 T
+    use = {'T2': {'on': True, 'mode': 'fixed', 'variant': dt.MODEL_ID, 'moiety': k, 'value': val, 'lo': lo, 'hi': hi}}
+    s.cfg['B0'] = 2.895
+    t.mismatch = []
+    assert t._apply(m, use) == ['NAA_lorentzLB']
+    p = s.cfg['sampling']['provenance']['NAA_lorentzLB']
+    assert p['variant'].startswith('Recommended') and not t.mismatch
+    assert p['refs'][:len(db.cite_refs('rec', 'T2'))] == db.cite_refs('rec', 'T2')
+    assert all(n in p['refs'] for n in db.cite_refs('6', 'T2'))
