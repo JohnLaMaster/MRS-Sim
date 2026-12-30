@@ -667,7 +667,11 @@ def order_metab(
             num_mm += 1
         lip = sorted(lip)
     mm_lip += lip
-    temp.reverse()
+    # JTL 30.12.26: temp holds the MM indices, then the lipid indices. Reversing it only gives
+    # descending indices when every lipid is listed after every MM; otherwise an earlier pop
+    # shifts the later indices (wrong entry removed or IndexError), e.g. ['NAA','MM09','Lip13','MM20'].
+    # temp.reverse()
+    temp = sorted(temp, reverse=True)
     # print('type(metab): ',type(metab))
     # metab = list(metab)
     # print('type(metab): ',type(metab))

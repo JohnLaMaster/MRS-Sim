@@ -153,7 +153,11 @@ def simulate(inputs, args=None, progress=None):
     threshold = args.batchSize
     path = args.savedir + '/dataset_spectra'
     if getattr(config, 'NIfTIMRS', False):
-        save2nifti = Mat2NIfTI_MRS(combine_complex=True, test_output=True, cfg=vars(config))
+        # JTL 30.12.26: the export also gets the model's components (metabolites, then MMs, then lipids,
+        # spelled as in the basis set), because config.metabolites is reordered by the model
+        # save2nifti = Mat2NIfTI_MRS(combine_complex=True, test_output=True, cfg=vars(config))
+        save2nifti = Mat2NIfTI_MRS(combine_complex=True, test_output=True,
+                                   cfg={**vars(config), '_components': list(pm._metab)})
     counter = 0
     for i in range(0,config.totalEntries,step):
         n = min(i+step, params.shape[0])

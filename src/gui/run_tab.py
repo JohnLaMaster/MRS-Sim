@@ -129,7 +129,10 @@ class RunTab:
             cb = ui.checkbox(text, value=bool(c.get(key, default)), on_change=flip).props('dense').mark(f'export-{key}')
             if tip:
                 cb.tooltip(tip)
-        box('NIfTI-MRS', 'NIfTIMRS')
+        box('NIfTI-MRS', 'NIfTIMRS',
+            tip='Noisy and noise-free FIDs, plus the baselines and residual water when simulated, as separate '
+                'files. The SyntheticData header field lists the components and holds the ground-truth '
+                'parameters, mSNRs and oracle CRLBs of every spectrum.')
         box('Magnitude spectra', 'magnitude')
         box('Metabolite-level SNRs (.mat + .csv)', 'metab_snr', True)
         box('CRLBs', 'crlb', tip='Cramér-Rao lower bounds; their settings are on the Design tab (Outputs)')

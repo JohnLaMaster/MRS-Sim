@@ -478,6 +478,7 @@ def run(cfg: dict, savedir: str, totalEntries: int = None, stepSize: int = 1000,
                                    'device': device, 'started': time.strftime('%Y-%m-%d %H:%M:%S')}},
                   f, indent=2)
 
+    cfg['_report'] = bool(report)   # JTL 30.12.26: the NIfTI-MRS export names the MRSsynMRS report
     built = build(cfg)
     config = built[0]
     params, info = sample_parameters(cfg, built, seed=seed, log=log)
@@ -508,6 +509,7 @@ def run(cfg: dict, savedir: str, totalEntries: int = None, stepSize: int = 1000,
             label = re.sub(r'[^\w.-]+', '_', m.get('label') or f'member{k + 1}')
             log(f'series: simulating {label} ({m["PM_basis_set"]})')
             mcfg = member_config(cfg, m)
+            mcfg.pop('_report', None)   # the report is in the reference folder
             mbuilt = build(mcfg)
             mparams = map_parameters(params, ind_ref, mbuilt[5], mbuilt[5]['overall'][-1] + 1)
             mdir = os.path.join(savedir, 'series', label)
