@@ -346,7 +346,14 @@ def build_rows(cfg: dict, summary: dict, folder: str = '') -> list:
     snr_m = cfg.get('snr_metab', 'Cr')
     if cfg.get('noise', True):
         R('item', 'a.', 'Signal Noise Ratio Range', f"{_range(glob_.get('SNR', {}))}; {_source(info, 'SNR', over)}", 'a.u.')
-        R('sub', 'i.', 'Metabolite-level SNRs recorded', f'No; SNR of {snr_m} per spectrum (SNR in dataset_spectra_*.mat)')
+        # JTL 30.12.26: the metabolite-level SNRs are recorded when metab_snr is on (the default)
+        # R('sub', 'i.', 'Metabolite-level SNRs recorded', f'No; SNR of {snr_m} per spectrum (SNR in dataset_spectra_*.mat)')
+        if cfg.get('metab_snr', True):
+            R('sub', 'i.', 'Metabolite-level SNRs recorded',
+              'Yes; per component, linear: spectral max|Re S_m| / sigma_f and power '
+              'sqrt(mean_k |y_m[k]|^2) / sigma_t (SNR in dataset_spectra_*.mat, dataset_spectra_*_SNR.csv)')
+        else:
+            R('sub', 'i.', 'Metabolite-level SNRs recorded', f'No; SNR of {snr_m} per spectrum (SNR in dataset_spectra_*.mat)')
         part = 'abs' if cfg.get('snr_part') == 'magnitude' else 'real'
         what = 'the whole noiseless spectrum' if str(snr_m).lower() in ('all', 'spectrum') else f'{snr_m} alone'
         R('sub', 'ii.', 'Definition of SNR used',

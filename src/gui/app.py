@@ -102,7 +102,7 @@ def index(tab: str = 'design'):
             t_series = ui.tab('Spectral series', label='Spectral Series')
             t_db = ui.tab('Database')
             t_run = ui.tab('Run & export', label='Run & Export')
-            t_fmt = ui.tab('NIfTI-MRS format', label='NIfTI-MRS').mark('tab-nifti')
+            t_fmt = ui.tab('Documentation').mark('tab-docs')
         ui.space()
         with ui.row().classes('items-center gap-1 raised q-px-sm').style('height: 34px'):
             ui.icon('description').classes('muted')
@@ -118,7 +118,7 @@ def index(tab: str = 'design'):
                              on_click=lambda: set_dark(not s.dark)).props('flat dense').tooltip('Light / dark').mark('theme-toggle')
 
     start = {'fit': t_fit, 'series': t_series, 'run': t_run, 'database': t_db, 'db': t_db,
-             'nifti': t_fmt, 'format': t_fmt}.get(tab.lower(), t_design)
+             'docs': t_fmt, 'documentation': t_fmt, 'nifti': t_fmt}.get(tab.lower(), t_design)
     with ui.tab_panels(tabs, value=start).classes('w-full q-pa-md').style('background: transparent'):
         with ui.tab_panel(t_fit):
             fit.build()

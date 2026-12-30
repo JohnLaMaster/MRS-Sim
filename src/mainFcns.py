@@ -124,7 +124,8 @@ def _save(path: str,
 
 def _save_snr_table(path: str, snr: dict, parameters):
     """<path>_SNR.csv: one row per spectrum, the sampled target SNR and every metabolite's spectral and
-    power SNR (both linear: signal / one standard deviation of the noise in the same domain)."""
+    power SNR (both linear: signal / one standard deviation of the noise in the same domain; spectral: peak of
+    |real spectrum|, power: RMS of the FID, as in MRSValidate)."""
     import pandas as pd
     try:
         spectral = np.asarray(snr['spectral'], dtype=float)

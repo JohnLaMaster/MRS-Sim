@@ -1652,13 +1652,19 @@ class PhysicsModel(nn.Module):
             
         # Record metabolite-level power SNR
         # Metabolite-level signal levels (noiseless, before any artifacts):
-        #   power:    |FID[0]| of each metabolite (time domain, proportional to its area)
-        #   spectral: max(real(spectrum)) of each metabolite (peak height)
+        #   power:    RMS of each metabolite's FID, sqrt(mean_k |y[k]|^2) (time domain)
+        #   spectral: max(|real(spectrum)|) of each metabolite (peak height, of either sign)
         # (optional: metab_snr=False skips them)
+        # JTL 30.12.26: power SNR as defined in MRSValidate (mSNR_P = sqrt(1/sigma^2 * 1/Ns * sum_k |y[k]|^2)). 
+        # It used |FID[0]|, the magnitude of the first point.
         if metab_snr:
             _f = fid.sum(dim=-3) if fid.ndim==5 else fid      # combine individual spins
-            pSNR = _f[...,0].norm(dim=-1)                       # [bS, metab]
-            sSNR = Fourier_Transform(_f)[...,0,:].amax(dim=-1)  # [bS, metab]
+            # pSNR = _f[...,0].norm(dim=-1)                       # [bS, metab]
+            pSNR = _f.pow(2).sum(dim=-2).mean(dim=-1).sqrt()    # [bS, metab]: RMS of |y| over the Ns points
+            # JTL 30.12.26: |real| as in MRSValidate, so negative components (CrCH2) and inverted 
+            # multiplets count their visible peak height instead of ~0
+            # sSNR = Fourier_Transform(_f)[...,0,:].amax(dim=-1)  # [bS, metab]
+            sSNR = Fourier_Transform(_f)[...,0,:].abs().amax(dim=-1)  # [bS, metab]
             del _f
         # sSNR = Fourier_Transform(fid).max(dim=-1, keepdims=True).values
         # sSNR = sSNR[...,0,:]

@@ -1,4 +1,4 @@
-"""NIfTI-MRS tab: what the NIfTI-MRS export writes (src/NIfTIMRS/export.py, synthetic.py) and what the per-spectrum
+"""Documentation tab: what the NIfTI-MRS export writes (src/NIfTIMRS/export.py, synthetic.py) and what the per-spectrum
 metrics in its SyntheticData field mean (metabolite SNRs, oracle CRLBs)."""
 from html import escape
 
@@ -172,15 +172,19 @@ class FormatTab:
             'mSNR is that of one transient. Written when <b>Metabolite-level SNRs</b> is ticked.</p>'
             '<p style="margin-top: 8px"><b>Spectral mSNR</b> (block <span class="mono">SpectralMSNR</span>): peak '
             'height over the frequency-domain noise.</p>'
-            + _eq(r'\mathrm{mSNR}_{S,m}=\frac{\max_{\nu}\,\mathrm{Re}\,S_m(\nu)}{\sigma_f}')
-            + '<p>It follows the familiar peak-height definition. It depends on the line width: '
-              'the same amount of a metabolite gives a lower spectral mSNR when its lines are broader.</p>'
-              '<p style="margin-top: 8px"><b>Power mSNR</b> (block <span class="mono">PowerMSNR</span>): the '
-              'magnitude of the component\'s FID at t = 0 over the time-domain noise.</p>'
-            + _eq(r'\mathrm{mSNR}_{P,m}=\frac{\left|s_m(t=0)\right|}{\sigma_t}')
-            + '<p>|s<sub>m</sub>(0)| is proportional to the area under the component\'s peaks (its total signal), '
-              'so it does not depend on the line width. Use it to compare components with different line shapes; '
-              'use the spectral mSNR for what a reader sees in the spectrum.</p>'))
+            + _eq(r'\mathrm{mSNR}_{S,m}=\frac{\max_{\nu}\,\left|\mathrm{Re}\,S_m(\nu)\right|}{\sigma_f}')
+            + '<p>The familiar peak-height definition, taking the largest excursion of the real part of either '
+              'sign, so negative components (e.g. CrCH2) and inverted multiplets (e.g. lactate at long TE) count '
+              'their visible peak. It depends on the line width: the same amount of a metabolite gives a lower '
+              'spectral mSNR when its lines are broader.</p>'
+              '<p style="margin-top: 8px"><b>Power mSNR</b> (block <span class="mono">PowerMSNR</span>): the RMS '
+              'of the component\'s FID over all N<sub>s</sub> points, over the time-domain noise.</p>'
+            + _eq(r'\mathrm{mSNR}_{P,m}=\sqrt{\frac{1}{\sigma_t^{2}}\cdot\frac{1}{N_s}\sum_{k=1}^{N_s}\left|y_m[k]\right|^{2}}')
+            + '<p>It measures the component\'s signal power over the whole acquisition rather than its tallest '
+              'peak. Broader lines lower it less: for a Lorentzian line whose FID decays within the acquisition, '
+              'the power mSNR falls with 1/√(line width), the spectral mSNR with 1/(line width). By Parseval\'s '
+              'theorem it is the same whether it is computed from the FID with σ<sub>t</sub> or from the spectrum '
+              'with σ<sub>f</sub>.</p>'))
 
     def crlb(self):
         self.panel('Oracle CRLB', (

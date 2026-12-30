@@ -218,9 +218,9 @@ async def test_signal_model_compact(user: User):
     assert '(1)' in html and '(1a)' not in html
 
 
-async def test_nifti_format_tab(user: User):
+async def test_documentation_tab(user: User):
     gui_app.register()
-    await user.open('/?tab=nifti')
+    await user.open('/?tab=docs')
     for text in ('SyntheticData header field', 'Metabolite SNR (mSNR)', 'Oracle CRLB'):
         await user.should_see(text)
     html = ' '.join(str(getattr(e, 'content', '')) for e in user.find(ui.html).elements)
