@@ -7,6 +7,7 @@ from . import dropzone, prefs, theme
 from .database_tab import DatabaseTab
 from .design import DesignTab
 from .fit_tab import FitTab
+from .format_tab import FormatTab
 from .run_tab import RunTab
 from .series_tab import SeriesTab
 from .state import CONFIG_DIR, AppState
@@ -34,6 +35,7 @@ def index(tab: str = 'design'):
     series = SeriesTab(s, status)
     fit = FitTab(s, status, on_use=lambda: design.refresh(), design=design)
     database = DatabaseTab(s, status, on_send=lambda: (design.refresh(), runner.sync()))
+    fmt = FormatTab(s, status)
 
     def set_dark(v):
         s.dark = v
@@ -100,6 +102,7 @@ def index(tab: str = 'design'):
             t_series = ui.tab('Spectral series', label='Spectral Series')
             t_db = ui.tab('Database')
             t_run = ui.tab('Run & export', label='Run & Export')
+            t_fmt = ui.tab('NIfTI-MRS format', label='NIfTI-MRS').mark('tab-nifti')
         ui.space()
         with ui.row().classes('items-center gap-1 raised q-px-sm').style('height: 34px'):
             ui.icon('description').classes('muted')
@@ -114,7 +117,8 @@ def index(tab: str = 'design'):
         mode_btn = ui.button(icon='light_mode' if s.dark else 'dark_mode',
                              on_click=lambda: set_dark(not s.dark)).props('flat dense').tooltip('Light / dark').mark('theme-toggle')
 
-    start = {'fit': t_fit, 'series': t_series, 'run': t_run, 'database': t_db, 'db': t_db}.get(tab.lower(), t_design)
+    start = {'fit': t_fit, 'series': t_series, 'run': t_run, 'database': t_db, 'db': t_db,
+             'nifti': t_fmt, 'format': t_fmt}.get(tab.lower(), t_design)
     with ui.tab_panels(tabs, value=start).classes('w-full q-pa-md').style('background: transparent'):
         with ui.tab_panel(t_fit):
             fit.build()
@@ -126,6 +130,8 @@ def index(tab: str = 'design'):
             database.build()
         with ui.tab_panel(t_run):
             runner.build()
+        with ui.tab_panel(t_fmt):
+            fmt.build()
     def tab_changed(e):
         runner.sync()
         if e.value == 'Database':

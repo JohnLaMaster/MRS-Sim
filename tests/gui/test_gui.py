@@ -216,3 +216,13 @@ async def test_signal_model_compact(user: User):
     await asyncio.sleep(0.2)
     html = user.find(marker='signal-model').elements.pop().content
     assert '(1)' in html and '(1a)' not in html
+
+
+async def test_nifti_format_tab(user: User):
+    gui_app.register()
+    await user.open('/?tab=nifti')
+    for text in ('SyntheticData header field', 'Metabolite SNR (mSNR)', 'Oracle CRLB'):
+        await user.should_see(text)
+    html = ' '.join(str(getattr(e, 'content', '')) for e in user.find(ui.html).elements)
+    for key in ('_ground_truth.nii.gz', 'SpectralMSNR', 'PowerMSNR', 'OracleCRLB', '<math'):
+        assert key in html, key
